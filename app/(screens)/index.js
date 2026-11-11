@@ -4,13 +4,16 @@ import Constants from "expo-constants";
 import { Link, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Button,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { registerCurrentDeviceForPush } from "../../services/notifications";
@@ -108,69 +111,111 @@ export default function Home() {
   return (
     <View style={styles.main}>
       {isloading ? (
-        <ActivityIndicator size="large" color="green" />
+        <View style={styles.loaderContainer}>
+          <ActivityIndicator size="large" color="#2563EB" />
+        </View>
       ) : (
-        <Animated.View
-          entering={FadeInDown.duration(1000)}
-          style={{ alignItems: "center" }}
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
-          <Text style={styles.header}>WELCOME TO LINKUP</Text>
-          <View style={styles.container_2}>
-            <Text style={styles.name}>Phone Number</Text>
-            <TextInput
-              placeholder="Enter your phone number (+233)"
-              placeholderTextColor="#060615ff"
-              value={PhoneNumber}
-              onChangeText={setPhoneNumber}
-              keyboardType="phone-pad"
-              style={styles.NameInput}
-            />
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Animated.View
+              entering={FadeInDown.duration(800)}
+              style={styles.content}
+            >
+              <View style={styles.headerBlock}>
+                <Text style={styles.brand}>LinkUp</Text>
+                <Text style={styles.header}>Welcome back</Text>
+                <Text style={styles.subtitle}>
+                  Sign in to continue to your account
+                </Text>
+              </View>
 
-            <Text style={styles.name}>Password</Text>
-            <TextInput
-              placeholder="Enter your password"
-              value={password}
-              onChangeText={setPassword}
-              style={styles.NameInput}
-              secureTextEntry={!showPassword}
-            />
-            <Ionicons
-              name={showPassword ? "eye-off" : "eye"}
-              size={24}
-              color="black"
-              onPress={() => setShowPassword(!showPassword)}
-              style={styles.eyeIcon}
-            />
+              <View style={styles.card}>
+                <View style={styles.field}>
+                  <Text style={styles.label}>Phone Number</Text>
+                  <TextInput
+                    placeholder="Enter your phone number (+233)"
+                    placeholderTextColor="#9CA3AF"
+                    value={PhoneNumber}
+                    onChangeText={setPhoneNumber}
+                    keyboardType="phone-pad"
+                    style={styles.input}
+                    autoCapitalize="none"
+                  />
+                </View>
 
-            {loadingLogin ? (
-              <ActivityIndicator
-                size="small"
-                color="white"
-                style={{ marginVertical: 10 }}
-              />
-            ) : (
-              <Button title="Login" onPress={signIn} />
-            )}
+                <View style={styles.field}>
+                  <Text style={styles.label}>Password</Text>
+                  <View style={styles.passwordContainer}>
+                    <TextInput
+                      placeholder="Enter your password"
+                      placeholderTextColor="#9CA3AF"
+                      value={password}
+                      onChangeText={setPassword}
+                      style={styles.passwordInput}
+                      secureTextEntry={!showPassword}
+                      autoCapitalize="none"
+                    />
+                    <TouchableOpacity
+                      onPress={() => setShowPassword(!showPassword)}
+                      style={styles.eyeButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Ionicons
+                        name={showPassword ? "eye-off-outline" : "eye-outline"}
+                        size={22}
+                        color="#6B7280"
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </View>
 
-            <Text style={{ marginTop: 20 }}>
-              <Link
-                href="/signUp"
-                style={{ color: "#2d1a1aff", fontWeight: "900" }}
-              >
-                Don’t have an account? Signup
-              </Link>
-            </Text>
-            <Text style={styles.forgotpass}>
-              Forgot Password?
-              <Link
-                href="/chat/forgotpassrest"
-                style={{ color: "#ea1e4dff", fontWeight: "900" }}
-              >
-                Reset Here
-              </Link>
-            </Text>
-          </View>
-        </Animated.View>
+                <TouchableOpacity
+                  onPress={() => router.push("/chat/forgotpassrest")}
+                  style={styles.forgotLinkWrap}
+                  accessibilityRole="link"
+                >
+                  <Text style={styles.forgotLink}>Forgot password?</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.loginButton,
+                    loadingLogin && styles.loginButtonDisabled,
+                  ]}
+                  onPress={signIn}
+                  disabled={loadingLogin}
+                  activeOpacity={0.85}
+                >
+                  {loadingLogin ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.loginButtonText}>Sign In</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>Don’t have an account? </Text>
+                <Link href="/signUp" asChild>
+                  <TouchableOpacity accessibilityRole="link">
+                    <Text style={styles.footerLink}>Sign up</Text>
+                  </TouchableOpacity>
+                </Link>
+              </View>
+            </Animated.View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       )}
     </View>
   );
@@ -179,49 +224,137 @@ export default function Home() {
 const styles = StyleSheet.create({
   main: {
     flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "white",
+    backgroundColor: "#F3F4F6",
   },
-  container_2: {
-    alignContent: "center",
+  flex: {
+    flex: 1,
+  },
+  loaderContainer: {
+    flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    height: 600,
-    width: 350,
-    backgroundColor: "#05a31dff",
-    borderRadius: 8,
-    padding: 20,
+    backgroundColor: "#F3F4F6",
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+  },
+  content: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+  },
+  headerBlock: {
+    alignItems: "center",
+    marginBottom: 28,
+  },
+  brand: {
+    fontSize: 28,
+    fontWeight: "700",
+    color: "#2563EB",
+    letterSpacing: 0.5,
+    marginBottom: 8,
   },
   header: {
-    fontSize: 20,
-    fontWeight: "bold",
-    marginBottom: 60,
+    fontSize: 24,
+    fontWeight: "700",
+    color: "#111827",
+    marginBottom: 6,
   },
-  name: {
-    alignSelf: "flex-start",
-    marginTop: 20,
+  subtitle: {
+    fontSize: 15,
+    color: "#6B7280",
+    textAlign: "center",
+  },
+  card: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 24,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  field: {
+    marginBottom: 18,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#374151",
+    marginBottom: 8,
+  },
+  input: {
+    height: 50,
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    borderRadius: 12,
+    paddingHorizontal: 14,
     fontSize: 16,
-    fontWeight: "500",
-    color: "#060615ff",
-    marginLeft: 50,
+    color: "#111827",
+    backgroundColor: "#F9FAFB",
   },
-  NameInput: {
-    padding: 10,
-    height: 40,
-    width: 250,
-    backgroundColor: "#c5ceddff",
-    borderRadius: 10,
-    color: "#060615ff",
-    marginBottom: 10,
+  passwordContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 50,
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    borderRadius: 12,
+    backgroundColor: "#F9FAFB",
+    paddingHorizontal: 14,
   },
-  forgotpass: {
-    marginTop: 40,
-    color: "#1111e2ff",
+  passwordInput: {
+    flex: 1,
+    fontSize: 16,
+    color: "#111827",
+    height: "100%",
   },
-  eyeIcon: {
-    position: "absolute",
-    right: 60,
-    top: 281,
+  eyeButton: {
+    paddingLeft: 8,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  forgotLinkWrap: {
+    alignSelf: "flex-end",
+    marginBottom: 20,
+  },
+  forgotLink: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#2563EB",
+  },
+  loginButton: {
+    height: 50,
+    borderRadius: 12,
+    backgroundColor: "#2563EB",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  loginButtonDisabled: {
+    opacity: 0.7,
+  },
+  loginButtonText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  footer: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: 24,
+  },
+  footerText: {
+    fontSize: 15,
+    color: "#6B7280",
+  },
+  footerLink: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#2563EB",
   },
 });
