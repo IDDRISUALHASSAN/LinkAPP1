@@ -13,6 +13,10 @@ export function setActiveNotificationChat(chatId) {
   activeChatId = chatId ? String(chatId) : null;
 }
 
+export function getActiveNotificationChat() {
+  return activeChatId;
+}
+
 if (Notifications) {
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {

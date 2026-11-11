@@ -2,8 +2,18 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 
 const API_URL = Constants.expoConfig.extra.API_URL;
+const authStateListeners = new Set();
 
 export { API_URL };
+
+export function subscribeToAuthState(listener) {
+  authStateListeners.add(listener);
+  return () => authStateListeners.delete(listener);
+}
+
+export function notifyAuthStateChanged(userId) {
+  authStateListeners.forEach((listener) => listener(userId));
+}
 
 export function isAuthError(err) {
   if (!err) return false;
@@ -24,7 +34,9 @@ export async function clearAuth() {
     "userToken",
     "userId",
     "phoneNumber",
+    "pushToken",
   ]);
+  authStateListeners.forEach((listener) => listener(null));
 }
 
 export async function getAuthHeaders() {

@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { registerCurrentDeviceForPush } from "../services/notifications";
 
@@ -46,20 +46,40 @@ const handleNotificationResponse = (response, router) => {
 
 export default function usePushNotifications() {
   const router = useRouter();
+  const handledResponseIdRef = useRef(null);
   const onResponse = useCallback(
-    (response) => handleNotificationResponse(response, router),
+    (response) => {
+      const responseId = response?.notification?.request?.identifier;
+      if (responseId && handledResponseIdRef.current === responseId) return;
+      if (responseId) handledResponseIdRef.current = responseId;
+      handleNotificationResponse(response, router);
+    },
     [router],
   );
 
   useEffect(() => {
     if (!Notifications) return;
+    let cancelled = false;
+
     const receivedListener = Notifications.addNotificationReceivedListener(
       handleNotificationReceived,
     );
     const responseListener =
       Notifications.addNotificationResponseReceivedListener(onResponse);
 
+    const handleColdStartResponse = async () => {
+      try {
+        const response = await Notifications.getLastNotificationResponseAsync();
+        if (!cancelled && response) onResponse(response);
+      } catch (error) {
+        console.warn("Cold-start notification handling failed:", error.message);
+      }
+    };
+
+    handleColdStartResponse();
+
     return () => {
+      cancelled = true;
       receivedListener.remove();
       responseListener.remove();
     };

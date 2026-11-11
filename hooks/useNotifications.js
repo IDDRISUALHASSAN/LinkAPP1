@@ -1,9 +1,25 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { AppState } from "react-native";
 import { useRouter } from "expo-router";
-import { isAuthError, clearAuth } from "../services/api";
-import { countUnreadNotifications, markAllNotificationsRead } from "../services/notificationsApi";
-import { initSocket, onNotification } from "../services/socket";
+import {
+  isAuthError,
+  clearAuth,
+  subscribeToAuthState,
+} from "../services/api";
+import {
+  countUnreadNotifications,
+  markAllNotificationsRead,
+} from "../services/notificationsApi";
+import {
+  disconnectSocket,
+  initSocket,
+  onMessage,
+  onNotification,
+} from "../services/socket";
+import {
+  refreshUnreadChats,
+  resetUnreadChats,
+} from "../services/chatUnread";
 import {
   setUnreadCount as setGlobalUnreadCount,
   incrementUnread as incrementGlobalUnread,
@@ -18,6 +34,9 @@ export default function useNotifications() {
   const [socketReady, setSocketReady] = useState(false);
 
   const handleAuthError = useCallback(async () => {
+    disconnectSocket();
+    resetGlobalUnread();
+    resetUnreadChats();
     await clearAuth();
     router.replace("/(screens)");
   }, [router]);
@@ -56,21 +75,60 @@ export default function useNotifications() {
   }, [handleAuthError]);
 
   const initSocketConnection = useCallback(async () => {
-    const userId = await AsyncStorage.getItem("userId");
-    if (!userId) return;
+    const storedPhone = await AsyncStorage.getItem("phoneNumber");
+    let phoneNumber = storedPhone;
+    if (storedPhone) {
+      try {
+        phoneNumber = JSON.parse(storedPhone);
+      } catch {
+        phoneNumber = storedPhone;
+      }
+    }
+    if (!phoneNumber) {
+      setSocketReady(false);
+      return;
+    }
 
-    initSocket(userId);
+    initSocket(phoneNumber);
     setSocketReady(true);
+  }, []);
 
-    notificationUnsubscribeRef.current?.();
+  const fetchUnreadChats = useCallback(async () => {
+    try {
+      await refreshUnreadChats();
+    } catch (err) {
+      if (isAuthError(err)) {
+        await handleAuthError();
+      } else {
+        console.error("Unread chat count error:", err);
+      }
+    }
+  }, [handleAuthError]);
+
+  useEffect(() => {
     notificationUnsubscribeRef.current = onNotification(() => {
       incrementGlobalUnread();
       fetchUnreadCount();
     });
-  }, [fetchUnreadCount]);
+    const messageUnsubscribe = onMessage(() => {
+      fetchUnreadChats();
+    });
 
-  useEffect(() => {
+    const unsubscribeAuthState = subscribeToAuthState((userId) => {
+      if (userId) {
+        initSocketConnection();
+        fetchUnreadCount();
+        fetchUnreadChats();
+      } else {
+        disconnectSocket();
+        resetGlobalUnread();
+        resetUnreadChats();
+        setSocketReady(false);
+      }
+    });
+
     fetchUnreadCount();
+    fetchUnreadChats();
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     initSocketConnection();
@@ -78,15 +136,19 @@ export default function useNotifications() {
     const appStateListener = AppState.addEventListener("change", (state) => {
       if (state === "active") {
         fetchUnreadCount();
+        fetchUnreadChats();
+        initSocketConnection();
       }
     });
 
     return () => {
       appStateListener.remove();
+      unsubscribeAuthState();
+      messageUnsubscribe();
       notificationUnsubscribeRef.current?.();
       notificationUnsubscribeRef.current = null;
     };
-  }, [fetchUnreadCount, initSocketConnection]);
+  }, [fetchUnreadChats, fetchUnreadCount, initSocketConnection]);
 
   return {
     unreadCount: useGlobalUnreadCount(),

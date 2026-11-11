@@ -41,7 +41,10 @@ const API_URL = Constants.expoConfig.extra.API_URL;
       console.log(" Signup Response:", data);
 
       if (data.success) {
-        Alert.alert("Success", "OTP has been sent to your WhatsApp!");
+        Alert.alert(
+          "OTP requested",
+          "Arkesel accepted the SMS request. Check your text messages; delivery may take a short time.",
+        );
         router.push({
           pathname: "/auth",
           params: { userId: data.userId, phoneNumber: PhoneNumber },

@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import {
-    fetchFollowingVideos,
-    fetchRandomVideos,
-    likeVideo,
-    normalizeVideo,
-    normalizeVideoId,
-    unlikeVideo,
+  fetchFollowingVideos,
+  fetchRandomVideos,
+  likeVideo,
+  normalizeVideo,
+  normalizeVideoId,
+  unlikeVideo,
 } from "../services/videos";
 import { isAuthError } from "../services/api";
+import {
+  getLocalSettings,
+  subscribeLocalSettings,
+} from "../stores/localSettingsStore";
+
+function dedupeVideosById(videos) {
+  const seenIds = new Set();
+  return videos.filter((video) => {
+    const id = normalizeVideoId(video.id);
+    if (!id || seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  });
+}
 
 export default function useVideoFeed(onAuthError, feedMode = "forYou") {
   const likingVideoIds = useRef(new Set());
@@ -19,7 +33,10 @@ export default function useVideoFeed(onAuthError, feedMode = "forYou") {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
+  const [local, setLocal] = useState(getLocalSettings());
   const seenIdsRef = useRef(new Set());
+
+  useEffect(() => subscribeLocalSettings(setLocal), []);
 
   const loadVideos = useCallback(
     async (reset = false) => {
@@ -65,9 +82,9 @@ export default function useVideoFeed(onAuthError, feedMode = "forYou") {
         newVideos.forEach((v) => seenIdsRef.current.add(v.id));
 
         if (reset) {
-          setVideos(newVideos);
+          setVideos(dedupeVideosById(newVideos));
         } else {
-          setVideos((prev) => [...prev, ...newVideos]);
+          setVideos((prev) => dedupeVideosById([...prev, ...newVideos]));
         }
         const nextCursor = data.nextCursor ?? data.cursor ?? null;
         const nextHasMore =
@@ -195,5 +212,6 @@ export default function useVideoFeed(onAuthError, feedMode = "forYou") {
     removeVideo,
     updateVideo,
     setVideos,
+    localSettings: local,
   };
 }

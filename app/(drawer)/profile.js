@@ -1,9 +1,10 @@
-import UserAvatar from "@/components/UserAvatar";
+﻿import UserAvatar from "@/components/UserAvatar";
 import {
     deleteVideo,
     fetchUserProfile,
     fetchUserVideos,
     followUploader,
+    normalizeVideo,
     normalizeVideoId,
     unfollowUploader,
 } from "@/services/videos";
@@ -16,6 +17,7 @@ import {
     Camera,
     Heart,
     HeartHandshake,
+    MessageSquareMore,
     MoreVertical,
     Play,
     Trash2,
@@ -27,6 +29,7 @@ import {
     FlatList,
     Image,
     Modal,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -36,6 +39,7 @@ import {
     View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { startConversation } from "@/services/startConversation";
 
 const API_URL = Constants.expoConfig.extra.API_URL;
 
@@ -52,6 +56,8 @@ export default function Profile() {
   const [, setCurrentUserId] = useState(null);
   const [isOwnProfile, setIsOwnProfile] = useState(false);
   const [following, setFollowing] = useState(false);
+  const [followingUpdate, setFollowingUpdate] = useState(false);
+  const [followError, setFollowError] = useState("");
   const [followers, setFollowers] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
   const [totalLikes, setTotalLikes] = useState(0);
@@ -60,9 +66,15 @@ export default function Profile() {
    const [videosError, setVideosError] = useState(null);
    const [uploadingPic, setUploadingPic] = useState(false);
    const [menuVideo, setMenuVideo] = useState(null);
+   const [deletingVideo, setDeletingVideo] = useState(false);
+   const [deleteVideoError, setDeleteVideoError] = useState("");
 
   const handleAuthError = useCallback(async (err) => {
     await clearAuth();
+    if (Platform.OS === "web") {
+      router.replace("/(screens)");
+      return;
+    }
     Alert.alert(
       "Session Expired",
       "Your session has expired. Please log in again.",
@@ -75,7 +87,12 @@ export default function Profile() {
      setVideosError(null);
      try {
        const data = await fetchUserVideos(uid);
-       setVideos(data.videos || data.data || []);
+       const responseVideos = Array.isArray(data.videos)
+         ? data.videos
+         : Array.isArray(data.data)
+           ? data.data
+           : [];
+       setVideos(responseVideos.map(normalizeVideo).filter(Boolean));
      } catch (err) {
        console.error("Fetch videos error:", err);
        if (isAuthError(err)) {
@@ -110,18 +127,26 @@ export default function Profile() {
         }
 
         if (data.success) {
-          const user = data.user;
+          const profileData = await fetchUserProfile(uid);
+          const user = profileData.user || profileData;
           setProfileUser(user);
           setIsOwnProfile(true);
-          setFollowers(user.followers || 0);
-          setFollowingCount(user.following || 0);
-          setTotalLikes(user.likes || 0);
+          setFollowing(Boolean(user.isFollowing));
+          setFollowers(Number(user.followersCount ?? user.followers ?? 0));
+          setFollowingCount(
+            Number(user.followingCount ?? user.following ?? 0),
+          );
+          setTotalLikes(Number(user.totalLikes ?? user.likes ?? 0));
           setCurrentUserId(uid);
           fetchVideos(uid);
         }
-      } catch (_err) {
-        console.error("Profile fetch error:", _err);
-        Alert.alert("Error", "Failed to load profile");
+      } catch (err) {
+        console.error("Profile fetch error:", err);
+        if (isAuthError(err)) {
+          handleAuthError(err);
+        } else {
+          Alert.alert("Error", err.message || "Failed to load profile");
+        }
       } finally {
         setLoading(false);
       }
@@ -137,21 +162,27 @@ export default function Profile() {
         const user = data.user || data;
         setProfileUser(user);
         setIsOwnProfile(false);
-        setFollowing(user.followed || false);
-        setFollowers(user.followers || 0);
-        setFollowingCount(user.following || 0);
-        setTotalLikes(user.likes || 0);
+        setFollowing(Boolean(user.isFollowing ?? user.followed));
+        setFollowers(Number(user.followersCount ?? user.followers ?? 0));
+        setFollowingCount(
+          Number(user.followingCount ?? user.following ?? 0),
+        );
+        setTotalLikes(Number(user.totalLikes ?? user.likes ?? 0));
         const uid2 = await AsyncStorage.getItem("userId");
         setCurrentUserId(uid2);
         fetchVideos(uid);
-      } catch (_err) {
-        console.error("Profile fetch error:", _err);
-        Alert.alert("Error", _err.message || "Could not load profile");
+      } catch (err) {
+        console.error("Profile fetch error:", err);
+        if (isAuthError(err)) {
+          handleAuthError(err);
+        } else {
+          Alert.alert("Error", err.message || "Could not load profile");
+        }
       } finally {
         setLoading(false);
       }
     },
-    [fetchVideos],
+    [fetchVideos, handleAuthError],
   );
 
   useEffect(() => {
@@ -238,18 +269,28 @@ export default function Profile() {
 
   const handleFollowToggle = async () => {
     const targetUserId = normalizeVideoId(profileUser?.id ?? profileUser?._id);
-    if (isOwnProfile || !targetUserId) return;
+    if (isOwnProfile || !targetUserId || followingUpdate) return;
 
     const wasFollowing = following;
     const nextFollowing = !wasFollowing;
+    setFollowingUpdate(true);
+    setFollowError("");
     setFollowing(nextFollowing);
     setFollowers((count) => Math.max(0, count + (nextFollowing ? 1 : -1)));
 
     try {
       if (wasFollowing) {
-        await unfollowUploader(targetUserId);
+        const data = await unfollowUploader(targetUserId);
+        setFollowing(Boolean(data.following));
+        if (Number.isFinite(data.followersCount)) {
+          setFollowers(data.followersCount);
+        }
       } else {
-        await followUploader(targetUserId);
+        const data = await followUploader(targetUserId);
+        setFollowing(Boolean(data.following));
+        if (Number.isFinite(data.followersCount)) {
+          setFollowers(data.followersCount);
+        }
       }
     } catch (err) {
       setFollowing(wasFollowing);
@@ -258,34 +299,33 @@ export default function Profile() {
       if (isAuthError(err)) {
         handleAuthError(err);
       } else {
-        Alert.alert("Follow failed", err.message || "Please try again.");
+        setFollowError(err.message || "Follow update failed. Please try again.");
       }
+    } finally {
+      setFollowingUpdate(false);
     }
   };
 
-  const handleDeleteVideo = (video) => {
-    setMenuVideo(null);
-    Alert.alert("Delete video", "This action cannot be undone.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await deleteVideo(video.id);
-            setVideos((prev) => prev.filter((v) => v.id !== video.id));
-            setTotalLikes((prev) => Math.max(0, prev - (video.likes || 0)));
-          } catch (err) {
-            console.error("Delete error:", err);
-            if (isAuthError(err)) {
-              handleAuthError(err);
-              return;
-            }
-            Alert.alert("Error", "Failed to delete video");
-          }
-        },
-      },
-    ]);
+  const handleDeleteVideo = async (video) => {
+    if (!video?.id || deletingVideo) return;
+
+    setDeletingVideo(true);
+    setDeleteVideoError("");
+    try {
+      await deleteVideo(video.id);
+      setVideos((prev) => prev.filter((item) => item.id !== video.id));
+      setTotalLikes((prev) => Math.max(0, prev - (video.likes || 0)));
+      setMenuVideo(null);
+    } catch (err) {
+      console.error("Delete error:", err);
+      if (isAuthError(err)) {
+        handleAuthError(err);
+        return;
+      }
+      setDeleteVideoError(err.message || "Failed to delete video.");
+    } finally {
+      setDeletingVideo(false);
+    }
   };
 
   const handleVideoPress = (video) => {
@@ -297,6 +337,7 @@ export default function Profile() {
 
   const handleVideoLongPress = (video) => {
     if (isOwnProfile) {
+      setDeleteVideoError("");
       setMenuVideo(video);
     }
   };
@@ -332,7 +373,10 @@ export default function Profile() {
       {isOwnProfile && (
         <TouchableOpacity
           style={styles.videoMenuBtn}
-          onPress={() => setMenuVideo(item)}
+          onPress={() => {
+            setDeleteVideoError("");
+            setMenuVideo(item);
+          }}
         >
           <MoreVertical size={16} color="#fff" />
         </TouchableOpacity>
@@ -443,9 +487,15 @@ export default function Profile() {
               { backgroundColor: following ? "#333" : "#05a31dff" },
             ]}
             onPress={handleFollowToggle}
+            disabled={followingUpdate}
             activeOpacity={0.8}
           >
-            {following ? (
+            {followingUpdate ? (
+              <>
+                <ActivityIndicator size="small" color="#fff" />
+                <Text style={styles.followButtonText}>Updating...</Text>
+              </>
+            ) : following ? (
               <>
                 <Heart size={18} color="#fff" />
                 <Text style={styles.followButtonText}>Following</Text>
@@ -458,6 +508,23 @@ export default function Profile() {
             )}
           </TouchableOpacity>
         )}
+        {!isOwnProfile && (
+          <TouchableOpacity
+            style={[styles.followButton, styles.messageButton]}
+            onPress={() =>
+              startConversation(router, profileUser?._id || paramUserId)
+            }
+            activeOpacity={0.8}
+          >
+            <MessageSquareMore size={18} color="#fff" />
+            <Text style={styles.followButtonText}>Message</Text>
+          </TouchableOpacity>
+        )}
+        {followError ? (
+          <Text style={[styles.followError, { color: isDark ? "#ff6b6b" : "#ff3b30" }]}>
+            {followError}
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.section}>
@@ -483,7 +550,7 @@ export default function Profile() {
             <TouchableOpacity
               style={styles.retryBtn}
               onPress={() => {
-                const uid = profileUser?.id || paramUserId;
+                const uid = profileUser?._id || profileUser?.id || paramUserId;
                 if (uid) fetchVideos(uid);
               }}
             >
@@ -501,9 +568,7 @@ export default function Profile() {
         ) : (
           <FlatList
             data={videos}
-            keyExtractor={(item) =>
-              item.id?.toString() || Math.random().toString()
-            }
+            keyExtractor={(item) => item.id}
             renderItem={renderVideoItem}
             numColumns={3}
             columnWrapperStyle={styles.videoGrid}
@@ -527,15 +592,42 @@ export default function Profile() {
                 { backgroundColor: isDark ? "#1e1e1e" : "#fff" },
               ]}
             >
+              <Text
+                style={[
+                  styles.menuText,
+                  { color: isDark ? "#fff" : "#333", padding: 16 },
+                ]}
+              >
+                Delete this video?
+              </Text>
+              {deleteVideoError ? (
+                <Text style={styles.deleteVideoError}>{deleteVideoError}</Text>
+              ) : null}
               <TouchableOpacity
                 style={styles.menuItem}
                 onPress={() => handleDeleteVideo(menuVideo)}
+                disabled={deletingVideo}
               >
-                <Trash2 size={20} color="#ff3b30" />
+                {deletingVideo ? (
+                  <ActivityIndicator size="small" color="#ff3b30" />
+                ) : (
+                  <Trash2 size={20} color="#ff3b30" />
+                )}
                 <Text
                   style={[styles.menuText, { color: isDark ? "#fff" : "#333" }]}
                 >
-                  Delete Video
+                  {deletingVideo ? "Deleting..." : "Delete Video"}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => setMenuVideo(null)}
+                disabled={deletingVideo}
+              >
+                <Text
+                  style={[styles.menuText, { color: isDark ? "#fff" : "#333" }]}
+                >
+                  Cancel
                 </Text>
               </TouchableOpacity>
             </View>
@@ -605,10 +697,19 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     marginTop: 8,
   },
+  messageButton: {
+    flexDirection: "row",
+    backgroundColor: "#6a22b1ff",
+  },
   followButtonText: {
     color: "#fff",
     fontSize: 15,
     fontWeight: "600",
+  },
+  followError: {
+    fontSize: 13,
+    marginTop: 8,
+    textAlign: "center",
   },
   section: {
     paddingHorizontal: 12,
@@ -723,5 +824,10 @@ const styles = StyleSheet.create({
   },
   menuText: {
     fontSize: 15,
+  },
+  deleteVideoError: {
+    color: "#ff3b30",
+    paddingHorizontal: 16,
+    paddingBottom: 8,
   },
 });

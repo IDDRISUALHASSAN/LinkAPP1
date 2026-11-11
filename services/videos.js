@@ -70,7 +70,9 @@ export function normalizeVideo(video) {
           video.uploaderAvatar ||
           "",
         followed: Boolean(
-          (typeof backendUser === "object" && backendUser.followed) ??
+          (typeof backendUser === "object" &&
+            (backendUser.isFollowing ?? backendUser.followed)) ??
+            video.isFollowing ??
             video.followed,
         ),
       }

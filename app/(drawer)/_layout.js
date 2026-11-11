@@ -6,22 +6,76 @@ import {
   Settings,
   LogOut,
   Bell,
+  Menu,
+  MessageSquareMore,
 } from "lucide-react-native";
+import { Pressable, StyleSheet, Text, View, AppState } from "react-native";
 import HeaderBell from "@/components/HeaderBell";
+import { useInquiryCount, refreshInquiryCount } from "@/components/inquiries/inquiryStore";
+import { attachInquirySocket } from "@/components/inquiries/inquirySocketBridge";
+import { useFocusEffect } from "expo-router";
+import { useEffect, useCallback } from "react";
+
+function InquiryBadge() {
+  const count = useInquiryCount();
+  if (!count) return null;
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText}>{count > 99 ? "99+" : count}</Text>
+    </View>
+  );
+}
 
 export default function DrawerLayout() {
+  // Keep the unread badge fresh: on focus + when the app comes to foreground
+  useFocusEffect(
+    useCallback(() => {
+      refreshInquiryCount();
+    }, []),
+  );
+
+  useEffect(() => {
+    const detach = attachInquirySocket();
+    const sub = AppState.addEventListener
+      ? AppState.addEventListener("change", (s) => {
+          if (s === "active") refreshInquiryCount();
+        })
+      : null;
+    return () => {
+      detach?.();
+      sub?.remove?.();
+    };
+  }, []);
+
   return (
     <Drawer
-      screenOptions={{
+      initialRouteName="(tabs)"
+      screenOptions={({ navigation }) => ({
         headerShown: true,
         headerStyle: { backgroundColor: "#05a31dff" },
         headerTintColor: "#fff",
         headerTitleStyle: { fontWeight: "bold" },
+        headerLeft: () => (
+          <Pressable
+            onPress={() => navigation?.toggleDrawer?.()}
+            style={styles.menuButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open navigation menu"
+            hitSlop={10}
+          >
+            <Menu size={24} color="#fff" />
+          </Pressable>
+        ),
         headerRight: () => <HeaderBell />,
+        drawerType: "front",
+        drawerStyle: { width: 280, backgroundColor: "#fff" },
+        overlayColor: "rgba(0, 0, 0, 0.45)",
+        swipeEnabled: true,
         drawerActiveTintColor: "#05a31dff",
+        drawerActiveBackgroundColor: "#eaf7ec",
         drawerLabelStyle: { fontSize: 15, fontWeight: "600" },
         drawerInactiveTintColor: "#555",
-      }}
+      })}
     >
       <Drawer.Screen
         name="(tabs)"
@@ -30,6 +84,20 @@ export default function DrawerLayout() {
           title: "Dashboard",
           drawerIcon: ({ color, size }) => (
             <Home size={size} color={color} />
+          ),
+        }}
+      />
+
+      <Drawer.Screen
+        name="inquiries"
+        options={{
+          drawerLabel: "Inquiries",
+          title: "Inquiries",
+          drawerIcon: ({ color, size }) => (
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <MessageSquareMore size={size} color={color} />
+              <InquiryBadge />
+            </View>
           ),
         }}
       />
@@ -91,3 +159,23 @@ export default function DrawerLayout() {
     </Drawer>
   );
 }
+
+const styles = StyleSheet.create({
+  menuButton: {
+    width: 48,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#ff3b30",
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 6,
+  },
+  badgeText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+});

@@ -99,10 +99,12 @@ export default function Explore() {
     loadingMore,
     hasMore,
     error,
-    refresh,
+    loadVideos,
     loadMore,
+    refresh,
     toggleLike,
     setVideos,
+    localSettings,
   } = useVideoFeed(handleAuthError, feedMode);
 
   const [activeIndex, setActiveIndex] = useState(0);
@@ -208,20 +210,32 @@ export default function Explore() {
 
       try {
         if (isFollowingNow) {
-          await unfollowUploader(uploaderId);
+          const result = await unfollowUploader(uploaderId);
           setVideos((prev) =>
             prev.map((v) =>
               normalizeVideoId(v.uploader?.id) === normalizeVideoId(uploaderId)
-                ? { ...v, uploader: { ...v.uploader, followed: false } }
+                ? {
+                    ...v,
+                    uploader: {
+                      ...v.uploader,
+                      followed: Boolean(result.following),
+                    },
+                  }
                 : v,
             ),
           );
         } else {
-          await followUploader(uploaderId);
+          const result = await followUploader(uploaderId);
           setVideos((prev) =>
             prev.map((v) =>
               normalizeVideoId(v.uploader?.id) === normalizeVideoId(uploaderId)
-                ? { ...v, uploader: { ...v.uploader, followed: true } }
+                ? {
+                    ...v,
+                    uploader: {
+                      ...v.uploader,
+                      followed: Boolean(result.following),
+                    },
+                  }
                 : v,
             ),
           );
@@ -272,6 +286,8 @@ export default function Explore() {
       currentUserId={currentUserId}
       appState={appState}
       itemHeight={listHeight}
+      autoplay={localSettings?.autoplay !== false}
+      dataSaver={!!localSettings?.dataSaver}
     />
   );
 

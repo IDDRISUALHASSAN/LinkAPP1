@@ -7,6 +7,7 @@ import {
   formatLastSeen,
   usePresenceClock,
 } from "../../../services/presence";
+import { refreshUnreadChats } from "../../../services/chatUnread";
 import {
   FlatList,
   Image,
@@ -66,6 +67,9 @@ export default function Conversations() {
       let presenceSocket;
       let cancelled = false;
       loadConversations();
+      refreshUnreadChats().catch((error) => {
+        console.warn("Could not refresh unread chat count:", error.message);
+      });
 
       const connectPresence = async () => {
         try {

@@ -38,6 +38,7 @@ import {
   FileText,
 } from "lucide-react-native";
 import { setActiveNotificationChat } from "../../services/notifications";
+import { refreshUnreadChats } from "../../services/chatUnread";
 import { apiRequest, clearAuth, isAuthError } from "../../services/api";
 import {
   getCloudinaryAttachmentUrl,
@@ -51,6 +52,8 @@ import {
 } from "../../services/presence";
 
 const { width, height } = Dimensions.get("window");
+
+const getLikeUserId = (like) => String(like?._id ?? like ?? "");
 
 const dedupeMessages = (items) => {
   const uniqueMessages = [];
@@ -242,17 +245,19 @@ const openPdf = async (uri, item) => {
         return;
       }
     } catch (error) {
-      if (error?.status === 401) {
+      if (isAuthError(error) || error?.status === 401) {
+        await clearAuth();
         Alert.alert(
-          "Sign in required",
-          "Your session was rejected. Please sign in again.",
+          "Session expired",
+          "Please sign in again to access this file.",
+          [{ text: "Sign in", onPress: () => router.replace("/") }],
         );
         return;
       }
       if (error?.status === 403) {
         Alert.alert(
-          "Message access denied",
-          "The server says your account is not a participant in this message. If you believe this is a mistake, contact support.",
+          "Access denied",
+          "You do not have access to this file.",
         );
         return;
       }
@@ -395,17 +400,19 @@ const downloadMessageAttachment = async (item, uri, fileName) => {
     } catch (error) {
       // If the signed-download endpoint rejected auth, do not fall through to
       // direct Cloudinary fetch — restricted resources return 401 there too.
-      if (error?.status === 401) {
+      if (isAuthError(error) || error?.status === 401) {
+        await clearAuth();
         Alert.alert(
-          "Sign in required",
+          "Session expired",
           "Please sign in again to download this file.",
+          [{ text: "Sign in", onPress: () => router.replace("/") }],
         );
         return;
       }
       if (error?.status === 403) {
         Alert.alert(
-          "Message access denied",
-          "Your account is not listed as a participant in this message.",
+          "Access denied",
+          "You do not have access to this file.",
         );
         return;
       }
@@ -542,6 +549,7 @@ export default function Chat() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [userId, setUserId] = useState(null);
+  const [authenticatedUserId, setAuthenticatedUserId] = useState(null);
   const [receiverOnline, setReceiverOnline] = useState(false);
   const [receiverLastSeen, setReceiverLastSeen] = useState(null);
   const [presenceLoaded, setPresenceLoaded] = useState(false);
@@ -729,8 +737,10 @@ export default function Chat() {
 
   useEffect(() => {
     const loadUser = async () => {
-      const storedPhone = await AsyncStorage.getItem("phoneNumber");
+      const [[, storedPhone], [, storedUserId]] =
+        await AsyncStorage.multiGet(["phoneNumber", "userId"]);
       if (storedPhone) setUserId(storedPhone);
+      if (storedUserId) setAuthenticatedUserId(storedUserId);
     };
     loadUser();
   }, []);
@@ -827,13 +837,25 @@ export default function Chat() {
       apiRequest("/messages/mark-read", {
         method: "POST",
         body: JSON.stringify({ from: receiverId, to: userId }),
-      }).catch((error) => {
-        console.warn("Could not mark messages as read:", error.message);
-      });
+      })
+        .then(() => refreshUnreadChats())
+        .catch((error) => {
+          console.warn("Could not mark messages as read:", error.message);
+        });
     });
 
     newSocket.on("message", (msg) => {
       setMessages((prev) => upsertMessage(prev, msg));
+      if (String(msg?.from) === String(receiverId)) {
+        apiRequest("/messages/mark-read", {
+          method: "POST",
+          body: JSON.stringify({ from: receiverId, to: userId }),
+        })
+          .then(() => refreshUnreadChats())
+          .catch((error) => {
+            console.warn("Could not mark incoming message as read:", error.message);
+          });
+      }
       setTimeout(
         () => flatListRef.current?.scrollToEnd({ animated: true }),
         100,
@@ -861,20 +883,22 @@ export default function Chat() {
       ({ messageId, userId: likerId, liked, likesCount }) => {
         setMessages((prev) =>
           prev.map((m) =>
-            m._id === messageId
-              ? {
-                  ...m,
-                  liked: likerId === userId ? liked : m.liked,
-                  likesCount: likesCount,
-                  likes:
-                    likerId === userId
-                      ? liked
-                        ? [...(m.likes || []), likerId]
-                        : (m.likes || []).filter(
-                            (l) => l !== userId && l?._id !== userId,
-                          )
-                      : m.likes,
-                }
+            String(m._id) === String(messageId)
+              ? (() => {
+                  const likes = (m.likes || []).filter(
+                    (like) => getLikeUserId(like) !== String(likerId),
+                  );
+                  if (liked) likes.push(likerId);
+                  return {
+                    ...m,
+                    liked:
+                      String(likerId) === String(authenticatedUserId)
+                        ? liked
+                        : m.liked,
+                    likesCount,
+                    likes,
+                  };
+                })()
               : m,
           ),
         );
@@ -903,7 +927,7 @@ export default function Chat() {
       appStateListener.remove();
       newSocket.disconnect();
     };
-  }, [API_URL, userId, receiverId]);
+  }, [API_URL, userId, receiverId, authenticatedUserId]);
 
   const confirmDelete = (message) => setDeleteModal({ visible: true, message });
   const deleteMessage = async () => {
@@ -974,30 +998,37 @@ export default function Chat() {
   };
 
   const handleLike = (item) => {
-    if (!socketRef.current || !userId || !item?._id) return;
+    if (
+      !socketRef.current?.connected ||
+      !authenticatedUserId ||
+      !item?._id
+    ) {
+      return;
+    }
     const alreadyLiked = (item.likes || []).some(
-      (l) => l === userId || l?._id === userId,
+      (like) => getLikeUserId(like) === String(authenticatedUserId),
     );
     socketRef.current.emit("likeMessage", {
       messageId: item._id,
-      userId,
-      phoneNumber: userId,
     });
     setMessages((prev) =>
       prev.map((m) =>
-        m._id === item._id
-          ? {
-              ...m,
-              liked: !alreadyLiked,
-              likesCount: alreadyLiked
-                ? Math.max(0, (m.likesCount || 0) - 1)
-                : (m.likesCount || 0) + 1,
-              likes: alreadyLiked
-                ? (m.likes || []).filter(
-                    (l) => l !== userId && l?._id !== userId,
-                  )
-                : [...(m.likes || []), userId],
-            }
+        String(m._id) === String(item._id)
+          ? (() => {
+              const likes = (m.likes || []).filter(
+                (like) =>
+                  getLikeUserId(like) !== String(authenticatedUserId),
+              );
+              if (!alreadyLiked) likes.push(authenticatedUserId);
+              return {
+                ...m,
+                liked: !alreadyLiked,
+                likesCount: alreadyLiked
+                  ? Math.max(0, (m.likesCount || 0) - 1)
+                  : (m.likesCount || 0) + 1,
+                likes,
+              };
+            })()
           : m,
       ),
     );
@@ -1030,7 +1061,9 @@ export default function Chat() {
 
   const AnimatedMessage = ({ item, isMine }) => {
     const isLiked = (item.likes || []).some(
-      (l) => l === userId || l?._id === userId,
+      (like) =>
+        authenticatedUserId &&
+        getLikeUserId(like) === String(authenticatedUserId),
     );
     const likesCountNum = item.likesCount ?? (item.likes || []).length;
 
@@ -1201,7 +1234,13 @@ export default function Chat() {
 
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={
+          Platform.OS === "ios"
+            ? "padding"
+            : Platform.OS === "android"
+              ? "height"
+              : undefined
+        }
         keyboardVerticalOffset={0}
       >
         <View style={styles.headerContainer}>
@@ -1239,6 +1278,8 @@ export default function Chat() {
         <FlatList
           ref={flatListRef}
           data={messages}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyExtractor={(item, i) =>
             item?._id ? String(item._id) : `message-${i}`
           }

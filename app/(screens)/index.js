@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { registerCurrentDeviceForPush } from "../../services/notifications";
+import { notifyAuthStateChanged } from "../../services/api";
 
 export default function Home() {
   const API_URL = Constants.expoConfig.extra.API_URL;
@@ -34,7 +35,7 @@ export default function Home() {
       setIsloading(false);
     };
     checkSession();
-  }, []);
+  }, [router]);
 
   const signIn = async () => {
     try {
@@ -78,11 +79,16 @@ export default function Home() {
         const userId = data.userId || data.user?._id;
         if (userId) {
           await AsyncStorage.setItem("userId", String(userId));
+        } else {
+          await AsyncStorage.removeItem("userId");
         }
+        notifyAuthStateChanged(userId ? String(userId) : null);
 
-        await registerCurrentDeviceForPush(API_URL, {
+        registerCurrentDeviceForPush(API_URL, {
           userId,
           phoneNumber: PhoneNumber,
+        }).catch((error) => {
+          console.warn("Push notification registration failed:", error.message);
         });
 
         // clear inputs

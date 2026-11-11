@@ -1,26 +1,36 @@
-import { Heart, MoreVertical, Reply, Trash2, X, Check, ChevronDown, Edit3 } from "lucide-react-native";
-import { useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import {
-    ActivityIndicator,
-    Alert,
-    Modal,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  Check,
+  ChevronDown,
+  Edit3,
+  Heart,
+  MoreVertical,
+  Reply,
+  Trash2,
+  X,
+} from "lucide-react-native";
+import { useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from "react-native";
 import { Colors } from "../constants/theme";
+import { clearAuth, isAuthError } from "../services/api";
 import {
-    deleteComment,
-    editComment,
-    fetchReplies,
-    likeComment,
-    unlikeComment
+  deleteComment,
+  editComment,
+  fetchReplies,
+  likeComment,
+  unlikeComment,
 } from "../services/comments";
-import { isAuthError, clearAuth } from "../services/api";
+import LinkifiedText from "./LinkifiedText";
 import UserAvatar from "./UserAvatar";
 
 function formatTimeAgo(timestamp) {
@@ -65,7 +75,8 @@ export default function CommentItem({
 
   const router = useRouter();
 
-  const effectiveReplies = comment.replies?.length > 0 ? comment.replies : replies;
+  const effectiveReplies =
+    comment.replies?.length > 0 ? comment.replies : replies;
   const effectiveReplyCount = comment.replyCount || 0;
   const shouldShowViewReplies = effectiveReplyCount > 0 && depth < maxDepth;
 
@@ -177,7 +188,7 @@ export default function CommentItem({
     } finally {
       setLoadingReplies(false);
     }
-   };
+  };
 
   return (
     <View style={[styles.container, { paddingLeft: 12 + depth * 16 }]}>
@@ -221,14 +232,13 @@ export default function CommentItem({
               </View>
             ) : (
               <>
-                <Text
+                <LinkifiedText
+                  text={comment.text}
                   style={[
                     styles.commentText,
                     { color: isDark ? "#e0e0e0" : "#333" },
                   ]}
-                >
-                  {comment.text}
-                </Text>
+                />
                 {comment.edited && (
                   <Text
                     style={[

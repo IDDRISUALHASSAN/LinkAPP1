@@ -22,8 +22,6 @@ export default function Contacts() {
 
   const getContacts = async () => {
     try {
-      setLoading(true);
-
       const { status } = await ContactsAPI.requestPermissionsAsync();
       if (status !== "granted") {
         alert("Permission to access contacts is required!");
@@ -96,7 +94,11 @@ export default function Contacts() {
   };
 
   useEffect(() => {
-    getContacts();
+    const loadContacts = async () => {
+      await getContacts();
+    };
+
+    void loadContacts();
   }, []);
 
   const getProfileImage = (contact) => {

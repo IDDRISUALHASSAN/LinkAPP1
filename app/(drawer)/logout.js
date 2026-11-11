@@ -2,6 +2,8 @@ import { useState } from "react";
 import { StyleSheet, Text, View, TouchableOpacity } from "react-native";
 import { useRouter } from "expo-router";
 import { clearAuth } from "@/services/api";
+import { disconnectSocket } from "@/services/socket";
+import { resetUnread } from "@/services/unreadStore";
 
 export default function Logout() {
   const router = useRouter();
@@ -14,6 +16,8 @@ export default function Logout() {
     setIsLoggingOut(true);
     setError("");
     try {
+      disconnectSocket();
+      resetUnread();
       await clearAuth();
       router.replace("/(screens)");
     } catch (error) {

@@ -1,4 +1,5 @@
-import { VideoView, useVideoPlayer } from "expo-video";
+﻿import { VideoView, useVideoPlayer } from "expo-video";
+import { startConversation } from "@/services/startConversation";
 import {
   Check,
   Download,
@@ -13,6 +14,7 @@ import {
   VolumeX,
 } from "lucide-react-native";
 import { memo, useEffect, useRef, useState } from "react";
+import { useRouter } from "expo-router";
 import { getPlayableVideoUrl } from "../services/media";
 import {
   ActivityIndicator,
@@ -81,8 +83,11 @@ function VideoItem({
   currentUserId,
   appState = "active",
   itemHeight,
+  autoplay = true,
+  dataSaver = false,
 }) {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const store = useMuteStore();
   const isMuted = store.isMuted;
   const setMuted = store.setMuted;
@@ -148,7 +153,7 @@ function VideoItem({
       return;
     }
 
-      if (isVisible && !paused && appState === "active") {
+      if (autoplay && isVisible && !paused && appState === "active") {
         /* eslint-disable react-hooks/immutability */
         const playResult = player.play();
         playResult?.catch?.((error) => {
@@ -163,7 +168,7 @@ function VideoItem({
       } else {
         player.pause();
       }
-  }, [player, playableVideoUrl, isVisible, paused, videoError, appState]);
+  }, [player, playableVideoUrl, isVisible, paused, videoError, appState, autoplay]);
 
   useEffect(() => {
     if (!player || !playableVideoUrl || videoStatus === "readyToPlay") {
@@ -401,7 +406,12 @@ function VideoItem({
         style={[styles.bottomLeft, { left: 16, bottom: insets.bottom + 60 }]}
       >
         <View style={styles.uploaderRow}>
-          <TouchableOpacity onPress={() => onProfilePress(video.uploader)}>
+          <TouchableOpacity
+            onPress={() => onProfilePress(video.uploader)}
+            onLongPress={() =>
+              startConversation(router, video.uploader?.id || video.uploader?._id)
+            }
+          >
             <UserAvatar uri={video.uploader?.profilePic} size={44} showBorder />
           </TouchableOpacity>
 
