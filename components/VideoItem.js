@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react-native";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { getPlayableVideoUrl } from "../services/media";
 import {
@@ -32,19 +32,23 @@ import { downloadAndSaveVideo, formatCount, shareVideo } from "../services/video
 import { useMuteStore } from "../stores/muteStore";
 import ActionButton from "./ActionButton";
 import UserAvatar from "./UserAvatar";
+import { TabSwipeContext } from "./navigation/TabSwipeContext";
 
 const MAX_CAPTION_LINES = 3;
 
-function ExpandableCaption({ text }) {
+function ExpandableCaption({ text, swipeInProgressRef }) {
   const [expanded, setExpanded] = useState(false);
 
   const shouldShowMore = (text?.length ?? 0) > 100;
+  const toggleExpanded = () => {
+    if (!swipeInProgressRef.current) {
+      setExpanded((value) => !value);
+    }
+  };
 
   return (
     <TouchableOpacity
-      onPress={
-        shouldShowMore ? () => setExpanded((value) => !value) : undefined
-      }
+      onPress={shouldShowMore ? toggleExpanded : undefined}
       activeOpacity={0.7}
       style={{ marginTop: 6 }}
     >
@@ -56,7 +60,7 @@ function ExpandableCaption({ text }) {
       </Text>
       {shouldShowMore && (
         <TouchableOpacity
-          onPress={() => setExpanded((value) => !value)}
+          onPress={toggleExpanded}
           activeOpacity={0.7}
           style={{ marginTop: 4 }}
         >
@@ -88,9 +92,15 @@ function VideoItem({
 }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const swipeInProgressRef = useContext(TabSwipeContext);
   const store = useMuteStore();
   const isMuted = store.isMuted;
   const setMuted = store.setMuted;
+  const [webAutoplayMuted, setWebAutoplayMuted] = useState(
+    Platform.OS === "web",
+  );
+  const playbackMuted =
+    Platform.OS === "web" && webAutoplayMuted ? true : isMuted;
 
   const [paused, setPaused] = useState(false);
   const [showPlayOverlay, setShowPlayOverlay] = useState(false);
@@ -102,14 +112,15 @@ function VideoItem({
   const [playbackProgress, setPlaybackProgress] = useState(0);
 
   const playableVideoUrl = getPlayableVideoUrl(video?.videoUrl);
+  console.log("[VideoItem] Original videoUrl:", video?.videoUrl, "Playable URL:", playableVideoUrl);
   const playerSource = playableVideoUrl
     ? { uri: playableVideoUrl, contentType: "progressive" }
     : null;
 
   const player = useVideoPlayer(playerSource, (p) => {
     p.loop = true;
-    p.muted = isMuted;
-    p.volume = isMuted ? 0 : 1;
+    p.muted = playbackMuted;
+    p.volume = playbackMuted ? 0 : 1;
   });
 
   useEffect(() => {
@@ -118,10 +129,17 @@ function VideoItem({
     const subscription = player.addListener("statusChange", (payload) => {
       setVideoStatus(payload.status);
       if (payload.status === "error") {
-        const message =
-          payload.error?.message || "This video could not be played.";
-        console.error("Video playback error:", payload.error || message);
-        setVideoError(message);
+        const errMsg = payload.error?.message || JSON.stringify(payload.error) || "This video could not be played.";
+        console.error("=== VIDEO PLAYBACK ERROR ===");
+        console.error("Status:", payload.status);
+        console.error("Error object:", payload.error);
+        console.error("Error message:", payload.error?.message);
+        console.error("Error code:", payload.error?.code);
+        console.error("Error name:", payload.error?.name);
+        console.error("Full payload:", JSON.stringify(payload, null, 2));
+        console.error("Playable URL was:", playableVideoUrl);
+        console.error("Original URL was:", video?.videoUrl);
+        setVideoError(errMsg);
       } else if (payload.status === "readyToPlay") {
         setVideoError(null);
       }
@@ -137,15 +155,15 @@ function VideoItem({
       subscription?.remove?.();
       timeSub?.remove?.();
     };
-  }, [player]);
+  }, [player, playableVideoUrl]);
 
   useEffect(() => {
     if (!player) return;
     /* eslint-disable react-hooks/immutability */
-    player.muted = isMuted;
-    player.volume = isMuted ? 0 : 1;
+    player.muted = playbackMuted;
+    player.volume = playbackMuted ? 0 : 1;
     /* eslint-enable react-hooks/immutability */
-  }, [player, isMuted]);
+  }, [player, playbackMuted]);
 
   useEffect(() => {
     if (!player || !playableVideoUrl || videoError) {
@@ -153,21 +171,19 @@ function VideoItem({
       return;
     }
 
-      if (autoplay && isVisible && !paused && appState === "active") {
-        /* eslint-disable react-hooks/immutability */
-        const playResult = player.play();
-        playResult?.catch?.((error) => {
-          const message = error?.message || "This video could not be played.";
-          console.error("Video play request failed:", error);
-          setVideoError(message);
-        });
-        if (player.currentTime > 0) {
-          player.currentTime = 0;
-        }
-        /* eslint-enable react-hooks/immutability */
-      } else {
-        player.pause();
-      }
+    const shouldAutoPlay = autoplay && isVisible && !paused && appState === "active";
+    const shouldPlay = shouldAutoPlay || (!autoplay && !paused && isVisible && appState === "active");
+
+    if (shouldPlay) {
+      const playResult = player.play();
+      playResult?.catch?.((error) => {
+        const message = error?.message || "This video could not be played.";
+        console.error("Video play request failed:", error);
+        setVideoError(message);
+      });
+    } else {
+      player.pause();
+    }
   }, [player, playableVideoUrl, isVisible, paused, videoError, appState, autoplay]);
 
   useEffect(() => {
@@ -195,13 +211,41 @@ function VideoItem({
     };
   }, [player]);
 
+  // If no playable URL, show error state
+  if (!playableVideoUrl) {
+    return (
+      <View style={[styles.videoError, { height: itemHeight || 300 }]}>
+        <Text style={styles.videoErrorText}>Invalid video URL</Text>
+        <Text style={styles.videoErrorDetail}>{video?.videoUrl || "undefined"}</Text>
+      </View>
+    );
+  }
+
+  // If no playable URL, show error state
+  if (!playableVideoUrl) {
+    return (
+      <View style={[styles.videoError, { height: itemHeight || 300 }]}>
+        <Text style={styles.videoErrorText}>Invalid video URL</Text>
+        <Text style={styles.videoErrorDetail}>{video?.videoUrl || "undefined"}</Text>
+      </View>
+    );
+  }
+
   const handleVideoTap = () => {
+    if (swipeInProgressRef.current) return;
     setShowPlayOverlay(true);
     setPaused((p) => !p);
     setTimeout(() => setShowPlayOverlay(false), 800);
   };
 
+  const handleMuteToggle = () => {
+    if (swipeInProgressRef.current) return;
+    if (Platform.OS === "web") setWebAutoplayMuted(false);
+    setMuted(!playbackMuted);
+  };
+
   const handleRetry = async () => {
+    if (swipeInProgressRef.current) return;
     if (!player || !playableVideoUrl) return;
 
     setVideoError(null);
@@ -222,11 +266,13 @@ function VideoItem({
   };
 
   const handleLike = () => {
+    if (swipeInProgressRef.current) return;
     if (!video?.id || typeof onLike !== "function") return;
     onLike(video.id);
   };
 
   const handleComment = () => {
+    if (swipeInProgressRef.current) return;
     if (!video?.id || typeof onComment !== "function") return;
     onComment(video.id);
   };
@@ -235,6 +281,7 @@ function VideoItem({
   const likesCount = video.likes;
 
   const handleDownload = async () => {
+    if (swipeInProgressRef.current) return;
     if (onDownload) {
       onDownload(video);
       return;
@@ -256,6 +303,7 @@ function VideoItem({
   };
 
   const handleShare = async () => {
+    if (swipeInProgressRef.current) return;
     if (sharingRef.current) return;
     sharingRef.current = true;
     setIsSharing(true);
@@ -390,10 +438,10 @@ function VideoItem({
 
         <TouchableOpacity
           style={[styles.muteBtn, { top: insets.top + 12 }]}
-          onPress={() => setMuted(!isMuted)}
+          onPress={handleMuteToggle}
           activeOpacity={0.7}
         >
-          {isMuted ? (
+          {playbackMuted ? (
             <VolumeX size={22} color="#fff" />
           ) : (
             <Volume2 size={22} color="#fff" />
@@ -407,8 +455,11 @@ function VideoItem({
       >
         <View style={styles.uploaderRow}>
           <TouchableOpacity
-            onPress={() => onProfilePress(video.uploader)}
+            onPress={() => {
+              if (!swipeInProgressRef.current) onProfilePress(video.uploader);
+            }}
             onLongPress={() =>
+              !swipeInProgressRef.current &&
               startConversation(router, video.uploader?.id || video.uploader?._id)
             }
           >
@@ -422,7 +473,9 @@ function VideoItem({
           {showFollow && (
             <TouchableOpacity
               style={[styles.followChip, isFollowing && styles.followingChip]}
-              onPress={() => onFollow(video.uploader?.id)}
+              onPress={() => {
+                if (!swipeInProgressRef.current) onFollow(video.uploader?.id);
+              }}
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel={isFollowing ? "Unfollow user" : "Follow user"}
@@ -439,7 +492,10 @@ function VideoItem({
           )}
         </View>
 
-        <ExpandableCaption text={video.caption} />
+        <ExpandableCaption
+          text={video.caption}
+          swipeInProgressRef={swipeInProgressRef}
+        />
 
         <View style={styles.musicRow}>
           <Music size={14} color="#fff" />
@@ -692,6 +748,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  videoErrorDetail: {
+    color: "#888",
+    fontSize: 12,
+    textAlign: "center",
   },
 });
 

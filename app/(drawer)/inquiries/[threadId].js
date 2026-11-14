@@ -8,6 +8,7 @@ import {
   sendInquiryMessage,
 } from "@/services/inquiries";
 import { isAuthError, clearAuth, API_URL } from "@/services/api";
+import { goBackOrFallback } from "@/utils/navigation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { Ban, Flag, Clock, X } from "lucide-react-native";
@@ -147,7 +148,7 @@ export default function InquiryThreadScreen() {
           "Inquiry removed",
           "This conversation is no longer available.",
         );
-        router.back();
+        goBackOrFallback(router, "/inquiries");
       });
     });
 
@@ -205,7 +206,7 @@ export default function InquiryThreadScreen() {
         onPress: async () => {
           try {
             await blockInquiry(threadId);
-            router.back();
+            goBackOrFallback(router, "/inquiries");
           } catch (e) {
             if (!isAuthError(e))
               Alert.alert("Error", e.message || "Could not block");
@@ -255,7 +256,10 @@ export default function InquiryThreadScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={["bottom"]}>
       <SafeAreaView edges={["top"]} style={{ backgroundColor: "#05a31dff" }}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+          <TouchableOpacity
+            onPress={() => goBackOrFallback(router, "/inquiries")}
+            hitSlop={10}
+          >
             <Text style={styles.backText}>‹</Text>
           </TouchableOpacity>
           <Text numberOfLines={1} style={styles.headerTitle}>

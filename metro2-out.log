@@ -1,0 +1,282 @@
+Starting project at C:\Users\ALHASSAN\Desktop\my project\frontend\LinkAPP1
+React Compiler enabled
+Starting Metro Bundler
+
+Waiting on http://localhost:8092
+
+An update for expo is available: 57.0.31 → ~57.0.33
+10 other packages may need updating. Run npx expo install --check for details.
+Logs for your project will appear below.
+λ Bundled 111655ms node_modules\@expo\router-server\node\render.js (1724 modules)
+λ Bundled 82755ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 127832ms node_modules\expo-router\entry.js (3481 modules)
+Web Bundled 85563ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 58235ms node_modules\expo-router\entry.js (3479 modules)
+λ Bundled 6380ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 7971ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 2279ms node_modules\expo-router\entry.js (3481 modules)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 958ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 7957ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 721ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 605ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 2607ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 270ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 710ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1981ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 384ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 291ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1312ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 189ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 1463ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 4216ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 293ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 385ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 2035ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 271ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 1020ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 3520ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 665ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 227ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1321ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 245ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  An error occurred in the <Conversations(./(drawer)/(tabs)/home.js)> component.
+
+Consider adding an error boundary to your tree to customize error handling behavior.
+Visit https://react.dev/link/error-boundaries to learn more about error boundaries.
+Web  ERROR  [TypeError: Cannot read properties of undefined (reading 'map')] 
+
+Code: home.js
+[0m [90m 105 |[39m           presenceSocket[33m.[39mon([32m"userOnline"[39m[33m,[39m (phoneNumber) [33m=>[39m {
+ [90m 106 |[39m             setConversations((current) [33m=>[39m
+[31m[1m>[22m[39m[90m 107 |[39m               current[33m.[39mmap((conversation) [33m=>[39m
+ [90m     |[39m                       [31m[1m^[22m[39m
+ [90m 108 |[39m                 conversation[33m.[39mphone [33m===[39m phoneNumber
+ [90m 109 |[39m                   [33m?[39m { [33m...[39mconversation[33m,[39m online[33m:[39m [36mtrue[39m }
+ [90m 110 |[39m                   [33m:[39m conversation[33m,[39m[0m
+Call Stack
+  setConversations$argument_0 (app\(drawer)\(tabs)\home.js:107:23)
+  Conversations (app\(drawer)\(tabs)\home.js:29:53) 
+
+Code: _layout.js
+[0m [90m  7 |[39m
+ [90m  8 |[39m   [36mreturn[39m (
+[31m[1m>[22m[39m[90m  9 |[39m     [33m<[39m[33mTabs[39m
+ [90m    |[39m     [31m[1m^[22m[39m
+ [90m 10 |[39m       screenOptions[33m=[39m{{
+ [90m 11 |[39m         headerShown[33m:[39m [36mfalse[39m[33m,[39m
+ [90m 12 |[39m         tabBarActiveTintColor[33m:[39m [32m"#05a31dff"[39m[33m,[39m[0m
+Call Stack
+  TabLayout (app\(drawer)\(tabs)\_layout.js:9:5)
+  DrawerLayout (app\(drawer)\_layout.js:51:5)
+  RootLayout (app\_layout.js:27:7)
+λ Bundled 558ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 2046ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 303ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 154ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 946ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 99ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 1017ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 2966ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 248ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 179ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1207ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 180ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 721ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 3270ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 281ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 167ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1033ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 99ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 186ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1673ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 400ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 250ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 1212ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 148ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+λ Bundled 1306ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 9652ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 832ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 505ms node_modules\@expo\router-server\node\render.js (1 module)
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+Web Bundled 3518ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 369ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+λ Bundled 1256ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 3751ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 523ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 883ms node_modules\@expo\router-server\node\render.js (1 module)
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+Web Bundled 3011ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 400ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+λ Bundled 512ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 2958ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 526ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 224ms node_modules\@expo\router-server\node\render.js (1 module)
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+Web Bundled 2245ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 406ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+λ Bundled 915ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 4041ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 984ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 337ms node_modules\@expo\router-server\node\render.js (1 module)
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+Web Bundled 2084ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 219ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+λ Bundled 653ms node_modules\@expo\router-server\node\render.js (1 module)
+Web Bundled 3021ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 673ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+λ Bundled 1085ms node_modules\@expo\router-server\node\render.js (1 module)
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web
+Web Bundled 3377ms node_modules\expo-router\entry.js (1 module)
+Web Bundled 293ms node_modules\expo-router\entry.js (1 module)
+Web  INFO  %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+Web  LOG  Running application "main" with appParams:
+ {"hydrate": undefined, "rootTag": "#root"} 
+Development-level warnings: ON.
+Performance optimizations: OFF.
+Web  WARN  expo-file-system is not supported on web
+Web  WARN  expo-file-system is not supported on web

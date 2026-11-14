@@ -47,17 +47,11 @@ export default function InquiryComposeScreen() {
   const card = isDark ? "#161616" : "#fff";
 
   return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: bg }}
-      edges={["bottom", "top"]}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={["bottom"]}>
       <KeyboardAvoidingView
         style={styles.wrap}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <Text style={[styles.title, { color: isDark ? "#fff" : "#1a1a1a" }]}>
-          New inquiry
-        </Text>
         <Text style={[styles.sub, { color: isDark ? "#aaa" : "#777" }]}>
           Messages to {name || "this user"} disappear 24 hours after they are
           viewed. They can accept or decline your request.
@@ -97,7 +91,6 @@ export default function InquiryComposeScreen() {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, padding: 16, gap: 12 },
-  title: { fontSize: 20, fontWeight: "700" },
   sub: { fontSize: 13, lineHeight: 18 },
   input: {
     borderWidth: 1,

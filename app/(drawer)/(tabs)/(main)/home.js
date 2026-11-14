@@ -1,13 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import { io } from "socket.io-client";
+import { TabSwipeContext } from "@/components/navigation/TabSwipeContext";
 import {
   formatLastSeen,
   usePresenceClock,
-} from "../../../services/presence";
-import { refreshUnreadChats } from "../../../services/chatUnread";
+} from "@/services/presence";
+import { refreshUnreadChats } from "@/services/chatUnread";
 import {
   FlatList,
   Image,
@@ -29,6 +30,7 @@ export default function Conversations() {
   const [conversations, setConversations] = useState([]);
   const now = usePresenceClock();
   const router = useRouter();
+  const swipeInProgressRef = useContext(TabSwipeContext);
 
   // 🔹 Fetch conversations
   const loadConversations = async () => {
@@ -53,7 +55,7 @@ export default function Conversations() {
       }
       const data = await res.json();
 
-      if (data.success) {
+      if (data.success && Array.isArray(data.conversations)) {
         setConversations(data.conversations);
       }
     } catch (error) {
@@ -91,7 +93,7 @@ export default function Conversations() {
           presenceSocket.on("presenceUpdate", (presence) => {
             if (!presence?.phoneNumber) return;
             setConversations((current) =>
-              current.map((conversation) =>
+              (Array.isArray(current) ? current : []).map((conversation) =>
                 conversation.phone === presence.phoneNumber
                   ? {
                       ...conversation,
@@ -104,7 +106,7 @@ export default function Conversations() {
           });
           presenceSocket.on("userOnline", (phoneNumber) => {
             setConversations((current) =>
-              current.map((conversation) =>
+              (Array.isArray(current) ? current : []).map((conversation) =>
                 conversation.phone === phoneNumber
                   ? { ...conversation, online: true }
                   : conversation,
@@ -113,7 +115,7 @@ export default function Conversations() {
           });
           presenceSocket.on("userOffline", (phoneNumber) => {
             setConversations((current) =>
-              current.map((conversation) =>
+              (Array.isArray(current) ? current : []).map((conversation) =>
                 conversation.phone === phoneNumber
                   ? { ...conversation, online: false }
                   : conversation,
@@ -149,16 +151,17 @@ export default function Conversations() {
           return (
             <TouchableOpacity
               style={styles.row}
-              onPress={() =>
+              onPress={() => {
+                if (swipeInProgressRef.current) return;
                 router.push({
-                  pathname: "/chatfiles/chat",
+                  pathname: "/(drawer)/(tabs)/chat",
                   params: {
                     receiverId: item.phone,
                     receiverName: item.name,
                     profilePic: item.profilePic,
                   },
-                })
-              }
+                });
+              }}
             >
               <Image source={imageSource} style={styles.avatar} />
 

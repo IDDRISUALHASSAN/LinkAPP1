@@ -247,6 +247,8 @@ export default function SettingScreen() {
   const [editUsername, setEditUsername] = useState("");
   const [editBio, setEditBio] = useState("");
   const [uploadingPic, setUploadingPic] = useState(false);
+  const [picPreviewVisible, setPicPreviewVisible] = useState(false);
+  const [pendingPicUri, setPendingPicUri] = useState(null);
 
   const [phoneModal, setPhoneModal] = useState(false);
   const [newPhone, setNewPhone] = useState("");
@@ -384,30 +386,47 @@ export default function SettingScreen() {
         quality: 0.8,
       });
       if (result.canceled || !result.assets?.[0]) return;
-      setUploadingPic(true);
       const asset = result.assets[0];
-      const form = new FormData();
-      form.append("picture", {
-        uri: asset.uri,
-        name: "profile.jpg",
-        type: asset.mimeType || "image/jpeg",
-      });
-      const res = await uploadProfilePicture(form);
-      if (res?.settings) setSettings(res.settings);
-      else if (res?.profilePic)
-        setSettings((s) => ({ ...(s || {}), profilePic: res.profilePic }));
+      setPendingPicUri(asset.uri);
+      setPicPreviewVisible(true);
     } catch (e) {
       if (isAuthError(e)) {
         await authOut();
         return;
       }
+      Alert.alert("Error", e.message || "Could not select photo.");
+    }
+  };
+
+  const confirmProfilePic = async () => {
+    if (!pendingPicUri) return;
+    setUploadingPic(true);
+    setPicPreviewVisible(false);
+    try {
+      const res = await uploadProfilePicture(pendingPicUri);
+      if (res?.settings) setSettings(res.settings);
+      else if (res?.profilePic)
+        setSettings((s) => ({ ...(s || {}), profilePic: res.profilePic }));
+      else throw new Error("No profile picture returned from server");
+    } catch (e) {
+      if (isAuthError(e)) {
+        await authOut();
+        return;
+      }
+      console.error("Profile pic upload error:", e);
       Alert.alert(
         "Upload failed",
-        e.message || "Could not update profile picture.",
+        e.message || "Could not update profile picture. Check your connection.",
       );
     } finally {
       setUploadingPic(false);
+      setPendingPicUri(null);
     }
+  };
+
+  const cancelProfilePic = () => {
+    setPicPreviewVisible(false);
+    setPendingPicUri(null);
   };
 
   const doLogout = async () => {
@@ -486,10 +505,18 @@ export default function SettingScreen() {
   };
 
   const submitPhoneRequest = async () => {
-    if (!newPhone.trim()) return;
+    const phone = newPhone.trim();
+    if (!phone) {
+      Alert.alert("Phone number required", "Enter a valid phone number with country code.");
+      return;
+    }
+    if (!/^\+?[1-9]\d{7,14}$/.test(phone.replace(/\s+/g, ""))) {
+      Alert.alert("Invalid phone number", "Use a valid number like +233241234567.");
+      return;
+    }
     setPhoneBusy(true);
     try {
-      await requestPhoneChangeOtp(newPhone.trim());
+      await requestPhoneChangeOtp(phone);
       setPhoneStep("otp");
     } catch (e) {
       if (isAuthError(e)) {
@@ -525,9 +552,13 @@ export default function SettingScreen() {
   };
 
   const startDeleteOtp = async () => {
+    if (!settings?.PhoneNumber) {
+      Alert.alert("No phone number on record", "Add or confirm your phone number before deleting the account.");
+      return;
+    }
     setDeleteBusy(true);
     try {
-      await requestDeleteOtp(settings?.PhoneNumber);
+      await requestDeleteOtp(settings.PhoneNumber);
       setDeleteStep("otp");
     } catch (e) {
       if (isAuthError(e)) {
@@ -964,7 +995,11 @@ export default function SettingScreen() {
               Edit profile
             </Text>
             <View style={{ alignItems: "center", marginBottom: 12 }}>
-              <UserAvatar uri={settings?.profilePic} size={72} showBorder />
+              <UserAvatar
+                uri={pendingPicUri || settings?.profilePic}
+                size={72}
+                showBorder
+              />
               <TouchableOpacity
                 onPress={pickProfilePic}
                 disabled={uploadingPic}
@@ -1029,6 +1064,47 @@ export default function SettingScreen() {
                 onPress={saveProfile}
               >
                 <Text style={{ color: "#fff", fontWeight: "600" }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={picPreviewVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={cancelProfilePic}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: isDark ? "#1e1e1e" : "#fff" },
+            ]}
+          >
+            <Text
+              style={[styles.modalTitle, { color: isDark ? "#fff" : "#222" }]}
+            >
+              Preview photo
+            </Text>
+            {pendingPicUri && (
+              <View style={{ alignItems: "center", marginBottom: 16 }}>
+                <UserAvatar uri={pendingPicUri} size={100} showBorder />
+              </View>
+            )}
+            <View style={styles.modalActionsRow}>
+              <TouchableOpacity style={styles.modalAction} onPress={cancelProfilePic}>
+                <Text style={{ color: textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalAction, styles.primaryBtn]}
+                onPress={confirmProfilePic}
+                disabled={uploadingPic}
+              >
+                <Text style={{ color: "#fff", fontWeight: "600" }}>
+                  {uploadingPic ? "Uploading..." : "Done"}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

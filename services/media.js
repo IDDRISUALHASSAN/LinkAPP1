@@ -52,7 +52,10 @@ export function normalizeMediaUrl(value) {
 
 export function getPlayableVideoUrl(value) {
   const url = normalizeMediaUrl(value);
-  if (!url) return null;
+  if (!url) {
+    console.warn("[getPlayableVideoUrl] No valid URL after normalization:", value);
+    return null;
+  }
 
   try {
     const parsed = new URL(url);
@@ -60,17 +63,38 @@ export function getPlayableVideoUrl(value) {
       parsed.protocol !== "https:" ||
       !parsed.hostname.toLowerCase().endsWith("cloudinary.com")
     ) {
+      console.log("[getPlayableVideoUrl] Non-Cloudinary URL, returning as-is:", url);
+      return url;
+    }
+
+    // Signed delivery URLs (signature segment or auth token) are computed over the
+    // exact path: rewriting transformations/extension invalidates them and yields 401/404.
+    if (
+      /\/s--[^/]+--\//.test(parsed.pathname) ||
+      parsed.searchParams.has("_a") ||
+      parsed.searchParams.has("__cld_token__")
+    ) {
+      console.log("[getPlayableVideoUrl] Signed Cloudinary URL, returning as-is:", url);
       return url;
     }
 
     const parts = getCloudinaryPathParts(parsed.pathname);
-    if (!parts) return url;
+    if (!parts) {
+      console.warn("[getPlayableVideoUrl] Could not parse Cloudinary path:", parsed.pathname);
+      return url;
+    }
 
     const versionPath = parts.version ? `${parts.version}/` : "";
     const publicPath = parts.publicPath.replace(/\.[^/.]+$/, "") + ".mp4";
-    parsed.pathname = `${parsed.pathname.slice(0, parts.transformStart)}${CLOUDINARY_VIDEO_FORMAT}/${versionPath}${publicPath}`;
-    return parsed.toString();
-  } catch {
+    const transformation = parts.transformation
+      ? `${parts.transformation},`
+      : "";
+    parsed.pathname = `${parsed.pathname.slice(0, parts.transformStart)}${CLOUDINARY_VIDEO_FORMAT},${transformation}${versionPath}${publicPath}`;
+    const result = parsed.toString();
+    console.log("[getPlayableVideoUrl] Transformed URL:", result);
+    return result;
+  } catch (err) {
+    console.error("[getPlayableVideoUrl] Error transforming URL:", err, "Original:", url);
     return null;
   }
 }
@@ -84,7 +108,8 @@ export function isSignedCloudinaryUrl(value) {
     return (
       parsed.hostname.toLowerCase().endsWith("cloudinary.com") &&
       (/\/s--[^/]+--\//.test(parsed.pathname) ||
-        parsed.searchParams.has("__cld_token__"))
+        parsed.searchParams.has("__cld_token__") ||
+        parsed.searchParams.has("_a"))
     );
   } catch {
     return false;

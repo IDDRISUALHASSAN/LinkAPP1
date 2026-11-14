@@ -45,7 +45,12 @@ export default function SettingsRow({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, paddingHorizontal: 14, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 52 },
+  row: { flexDirection: "row", 
+    alignItems: "center",
+     justifyContent: "space-between",
+      paddingVertical: 12,
+       paddingHorizontal: 14,
+      borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 52 },
   left: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
   iconWrap: { width: 34, height: 34, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   label: { fontSize: 16, fontWeight: "500", flexShrink: 1 },

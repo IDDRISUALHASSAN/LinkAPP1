@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MusicPicker from "@/components/MusicPicker";
 import TrimBar from "@/components/TrimBar";
 import { uploadWithProgress, isAuthError, clearAuth } from "@/services/api";
+import { goBackOrFallback } from "@/utils/navigation";
 
 const STEPS = {
   PICK: "pick",
@@ -86,7 +87,7 @@ export default function Upload() {
     } else if (step === STEPS.CAPTION) {
       setStep(STEPS.TRIM);
     } else {
-      router.back();
+      goBackOrFallback(router);
     }
   };
 
@@ -239,7 +240,7 @@ export default function Upload() {
           {
             text: "OK",
             onPress: () => {
-              router.back();
+              goBackOrFallback(router);
             },
           },
         ]);
@@ -266,7 +267,7 @@ export default function Upload() {
   };
 
   const handleDone = () => {
-    router.back();
+    goBackOrFallback(router);
   };
 
   const renderHeader = () => {

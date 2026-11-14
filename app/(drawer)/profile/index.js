@@ -9,6 +9,7 @@ import {
     unfollowUploader,
 } from "@/services/videos";
 import { clearAuth, isAuthError } from "@/services/api";
+import { uploadProfilePicture } from "@/services/settings";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
@@ -65,6 +66,8 @@ export default function Profile() {
   const [videosLoading, setVideosLoading] = useState(false);
    const [videosError, setVideosError] = useState(null);
    const [uploadingPic, setUploadingPic] = useState(false);
+   const [pendingPicUri, setPendingPicUri] = useState(null);
+   const [picPreviewVisible, setPicPreviewVisible] = useState(false);
    const [menuVideo, setMenuVideo] = useState(null);
    const [deletingVideo, setDeletingVideo] = useState(false);
    const [deleteVideoError, setDeleteVideoError] = useState("");
@@ -225,46 +228,44 @@ export default function Profile() {
       quality: 0.8,
     });
 
-    if (!result.canceled) {
-      uploadImage(result.assets[0].uri);
+    if (!result.canceled && result.assets?.[0]) {
+      setPendingPicUri(result.assets[0].uri);
+      setPicPreviewVisible(true);
     }
   };
 
   const uploadImage = async (uri) => {
     setUploadingPic(true);
     try {
-      const token = await AsyncStorage.getItem("token");
-      if (!token) return;
+      const data = await uploadProfilePicture(uri);
+      console.log("[profile pic] Response:", JSON.stringify(data));
 
-      const formData = new FormData();
-      formData.append("picture", {
-        uri,
-        name: "profile.jpg",
-        type: "image/jpeg",
-      });
-
-      const res = await fetch(`${API_URL}/profilepic`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "multipart/form-data",
-        },
-        body: formData,
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        setProfileUser((prev) => ({ ...prev, profilePic: data.imageUrl }));
+      const newUrl = data.profilePic || data.imageUrl || data.settings?.profilePic;
+      if (newUrl) {
+        setProfileUser((prev) => ({ ...prev, profilePic: newUrl }));
         Alert.alert("Success", "Profile picture updated!");
       } else {
-        Alert.alert("Upload failed", data.message || "Try again.");
+        Alert.alert("Upload failed", data.message || "Server returned no picture URL.");
       }
     } catch (_err) {
       console.error("Upload error:", _err);
-      Alert.alert("Error", "Upload failed");
+      Alert.alert("Error", _err.message || "Upload failed");
     } finally {
       setUploadingPic(false);
+      setPendingPicUri(null);
+      setPicPreviewVisible(false);
     }
+  };
+
+  const confirmProfilePic = () => {
+    if (!pendingPicUri || uploadingPic) return;
+    uploadImage(pendingPicUri);
+  };
+
+  const cancelProfilePic = () => {
+    if (uploadingPic) return;
+    setPendingPicUri(null);
+    setPicPreviewVisible(false);
   };
 
   const handleFollowToggle = async () => {
@@ -353,7 +354,7 @@ export default function Profile() {
         source={
           item.thumbnailUrl
             ? { uri: item.thumbnailUrl }
-            : require("../../assets/images/react-logo.png")
+            : require("../../../assets/images/react-logo.png")
         }
         style={styles.videoThumbImage}
       />
@@ -440,6 +441,45 @@ export default function Profile() {
         <Text style={[styles.name, { color: isDark ? "#fff" : "#333" }]}>
           {profileUser.name || "No Name"}
         </Text>
+
+        <Modal
+          visible={picPreviewVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={cancelProfilePic}
+        >
+          <View style={styles.previewOverlay}>
+            <View style={[styles.previewCard, { backgroundColor: isDark ? "#1c1c1e" : "#fff" }]}>
+              <Text style={[styles.previewTitle, { color: isDark ? "#fff" : "#222" }]}>
+                Set profile picture?
+              </Text>
+              <Image
+                source={{ uri: pendingPicUri || "" }}
+                style={styles.previewImage}
+              />
+              <View style={styles.previewActionsRow}>
+                <TouchableOpacity
+                  style={[styles.previewBtn, styles.secondaryBtn]}
+                  onPress={cancelProfilePic}
+                  disabled={uploadingPic}
+                >
+                  <Text style={styles.secondaryBtnText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.previewBtn, styles.primaryBtn]}
+                  onPress={confirmProfilePic}
+                  disabled={uploadingPic}
+                >
+                  {uploadingPic ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Upload</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         <View style={styles.statsRow}>
           <View style={styles.statItem}>
@@ -666,6 +706,60 @@ const styles = StyleSheet.create({
     padding: 6,
     borderWidth: 2,
     borderColor: "#000",
+  },
+  previewOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 32,
+  },
+  previewCard: {
+    width: "100%",
+    maxWidth: 340,
+    borderRadius: 16,
+    padding: 20,
+    alignItems: "center",
+  },
+  previewTitle: {
+    fontSize: 16,
+    fontWeight: "600",
+    marginBottom: 16,
+  },
+  previewImage: {
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    marginBottom: 20,
+    backgroundColor: "#eee",
+  },
+  previewActionsRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  previewBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 42,
+  },
+  primaryBtn: {
+    backgroundColor: "#05a31dff",
+  },
+  primaryBtnText: {
+    color: "#fff",
+    fontWeight: "600",
+  },
+  secondaryBtn: {
+    backgroundColor: "transparent",
+    borderWidth: 1,
+    borderColor: "#ccc",
+  },
+  secondaryBtnText: {
+    color: "#888",
+    fontWeight: "600",
   },
   name: {
     fontSize: 22,

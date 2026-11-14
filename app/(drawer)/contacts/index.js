@@ -109,7 +109,7 @@ export default function Contacts() {
     ) {
       return { uri: contact.profilePic };
     } else {
-      return require("../../assets/images/profile.png");
+      return require("../../../assets/images/profile.png");
     }
   };
 
@@ -134,7 +134,7 @@ export default function Contacts() {
                 style={styles.card}
                 onPress={() =>
                   router.push({
-                    pathname: "../chatfiles/chat",
+                    pathname: "/(drawer)/contacts/chat",
                     params: {
                       receiverId: contact.PhoneNumber,
                       receiverName: contact.name,

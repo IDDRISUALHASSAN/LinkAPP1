@@ -21,7 +21,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -32,11 +31,18 @@ import {
   Heart,
   Download,
   Check,
+  Copy,
   Send,
-  Paperclip,
+  Inbox,
+  Eye,
   Image as ImageIcon,
   FileText,
+  Trash2,
+  X,
 } from "lucide-react-native";
+import ChatComposer from "../../components/chat/ChatComposer";
+import ChatHeader from "../../components/chat/ChatHeader";
+import { ChatTokens } from "../../constants/theme";
 import { setActiveNotificationChat } from "../../services/notifications";
 import { refreshUnreadChats } from "../../services/chatUnread";
 import { apiRequest, clearAuth, isAuthError } from "../../services/api";
@@ -50,8 +56,15 @@ import {
   formatLastSeen,
   usePresenceClock,
 } from "../../services/presence";
+import {
+  clearChatDraft,
+  getChatDraft,
+  saveChatDraft,
+} from "../../services/chatDrafts";
+import { goBackOrFallback } from "@/utils/navigation";
 
 const { width, height } = Dimensions.get("window");
+const MESSAGE_REACTIONS = ["❤️", "😂", "😮", "😢", "🙏"];
 
 const getLikeUserId = (like) => String(like?._id ?? like ?? "");
 
@@ -554,6 +567,7 @@ export default function Chat() {
   const [receiverLastSeen, setReceiverLastSeen] = useState(null);
   const [presenceLoaded, setPresenceLoaded] = useState(false);
   const [receiverTyping, setReceiverTyping] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewMeta, setPreviewMeta] = useState(null);
@@ -562,10 +576,15 @@ export default function Chat() {
     visible: false,
     message: null,
   });
+  const [messageActions, setMessageActions] = useState(null);
   const [copied, setCopied] = useState(false);
   const [attachmentMenuVisible, setAttachmentMenuVisible] = useState(false);
 
   const flatListRef = useRef(null);
+  const draftLoadedRef = useRef(false);
+  const draftReceiverRef = useRef(null);
+  const latestInputRef = useRef("");
+  const draftSaveTimeoutRef = useRef(null);
   const insets = useSafeAreaInsets();
 
   const guessMimeTypeFromName = (name) => {
@@ -746,6 +765,71 @@ export default function Chat() {
   }, []);
 
   useEffect(() => {
+    if (!receiverId || !userId) return undefined;
+
+    const receiverKey = String(receiverId);
+    let active = true;
+    latestInputRef.current = "";
+    const inputResetTimeout = setTimeout(() => {
+      if (active) setInput("");
+    }, 0);
+    draftLoadedRef.current = false;
+    draftReceiverRef.current = receiverKey;
+
+    getChatDraft(receiverKey).then((draft) => {
+      if (!active || draftReceiverRef.current !== receiverKey) return;
+
+      draftLoadedRef.current = true;
+      if (!latestInputRef.current.trim() && draft) {
+        latestInputRef.current = draft;
+        setInput(draft);
+      }
+    });
+
+    return () => {
+      active = false;
+      clearTimeout(inputResetTimeout);
+      if (draftSaveTimeoutRef.current) {
+        clearTimeout(draftSaveTimeoutRef.current);
+      }
+      if (draftReceiverRef.current === receiverKey) {
+        void saveChatDraft(receiverKey, latestInputRef.current);
+      }
+    };
+  }, [receiverId, userId]);
+
+  useEffect(() => {
+    latestInputRef.current = input;
+    if (!draftLoadedRef.current || !receiverId) return undefined;
+
+    if (draftSaveTimeoutRef.current) {
+      clearTimeout(draftSaveTimeoutRef.current);
+    }
+    draftSaveTimeoutRef.current = setTimeout(() => {
+      void saveChatDraft(receiverId, input);
+    }, 400);
+
+    return () => {
+      if (draftSaveTimeoutRef.current) {
+        clearTimeout(draftSaveTimeoutRef.current);
+      }
+    };
+  }, [input, receiverId]);
+
+  useEffect(() => {
+    const appStateSubscription = AppState.addEventListener(
+      "change",
+      (nextState) => {
+        if (nextState !== "active" && draftLoadedRef.current && receiverId) {
+          void saveChatDraft(receiverId, latestInputRef.current);
+        }
+      },
+    );
+
+    return () => appStateSubscription.remove();
+  }, [receiverId]);
+
+  useEffect(() => {
     let active = true;
     if (!receiverId) return undefined;
 
@@ -795,9 +879,11 @@ export default function Chat() {
     };
 
     newSocket.on("connect", () => {
+      setSocketConnected(true);
       newSocket.emit("login", userId);
       sendPresence(AppState.currentState === "active");
     });
+    newSocket.on("disconnect", () => setSocketConnected(false));
 
     const updatePresence = ({ phoneNumber, online, lastSeen }) => {
       if (String(phoneNumber) !== String(receiverId)) return;
@@ -867,15 +953,56 @@ export default function Chat() {
         dedupeMessages(
           prev.map((m) =>
             m.timestamp === msg.timestamp && m.from === msg.from
-              ? { ...m, ...msg }
+              ? {
+                  ...m,
+                  ...msg,
+                  status: msg.status || m.status || "sent",
+                  deliveredAt: msg.deliveredAt || m.deliveredAt || null,
+                  seenAt: msg.seenAt || m.seenAt || null,
+                  read: msg.read ?? m.read ?? false,
+                }
               : m,
           ),
         ),
       );
     });
 
+    newSocket.on("messageDelivered", ({ messageId, status, deliveredAt }) => {
+      if (!messageId) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          String(m._id) === String(messageId)
+            ? {
+                ...m,
+                status: status || "delivered",
+                deliveredAt: deliveredAt || m.deliveredAt || new Date().toISOString(),
+                read: Boolean(m.read),
+              }
+            : m,
+        ),
+      );
+    });
+
+    newSocket.on("messageRead", ({ messageIds, status, seenAt }) => {
+      if (!Array.isArray(messageIds) || !messageIds.length) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          messageIds.some((id) => String(id) === String(m._id))
+            ? {
+                ...m,
+                status: status || "seen",
+                seenAt: seenAt || m.seenAt || new Date().toISOString(),
+                read: true,
+              }
+            : m,
+        ),
+      );
+    });
+
     newSocket.on("messageDeleted", (deletedId) => {
-      setMessages((prev) => prev.filter((m) => m._id !== deletedId));
+      setMessages((prev) =>
+        prev.filter((message) => String(message._id) !== String(deletedId)),
+      );
     });
 
     newSocket.on(
@@ -905,6 +1032,17 @@ export default function Chat() {
       },
     );
 
+    newSocket.on("messageReactionUpdate", ({ messageId, reactions }) => {
+      if (!messageId || !Array.isArray(reactions)) return;
+      setMessages((prev) =>
+        prev.map((message) =>
+          String(message._id) === String(messageId)
+            ? { ...message, reactions }
+            : message,
+        ),
+      );
+    });
+
     const handleAppStateChange = (nextAppState) => {
       const isActive = nextAppState === "active";
       sendPresence(isActive);
@@ -924,12 +1062,16 @@ export default function Chat() {
       newSocket.emit("stopTyping", { from: userId, to: receiverId });
       newSocket.emit("leaveChat", { phoneNumber: userId });
       setActiveNotificationChat(null);
+      setSocketConnected(false);
       appStateListener.remove();
       newSocket.disconnect();
     };
   }, [API_URL, userId, receiverId, authenticatedUserId]);
 
-  const confirmDelete = (message) => setDeleteModal({ visible: true, message });
+  const confirmDelete = (message) => {
+    setMessageActions(null);
+    setDeleteModal({ visible: true, message });
+  };
   const deleteMessage = async () => {
     try {
       const msgId = deleteModal.message?._id;
@@ -946,8 +1088,9 @@ export default function Chat() {
 
       const data = await res.json();
       if (data.success) {
-        setMessages((prev) => prev.filter((m) => m._id !== msgId));
-        socketRef.current.emit("messageDeleted", msgId);
+        setMessages((prev) =>
+          prev.filter((message) => String(message._id) !== String(msgId)),
+        );
       } else {
         Alert.alert("Error", data.message || "Failed to delete message.");
       }
@@ -960,7 +1103,7 @@ export default function Chat() {
   };
 
   const sendMessage = () => {
-    if (!input.trim() || !socketRef.current || !userId) return;
+    if (!input.trim() || !socketRef.current?.connected || !userId) return;
     clearTimeout(typingTimeoutRef.current);
     socketRef.current.emit("stopTyping", { from: userId, to: receiverId });
     const msg = {
@@ -971,10 +1114,13 @@ export default function Chat() {
     };
     socketRef.current.emit("message", msg);
     setMessages((prev) => upsertMessage(prev, msg));
+    latestInputRef.current = "";
     setInput("");
+    void clearChatDraft(receiverId);
   };
 
   const handleInputChange = (text) => {
+    latestInputRef.current = text;
     setInput(text);
     if (!socketRef.current?.connected || !userId) return;
 
@@ -1034,6 +1180,28 @@ export default function Chat() {
     );
   };
 
+  const applyMessageReaction = (message, emoji) => {
+    if (!socketRef.current?.connected || !message?._id) {
+      Alert.alert("Not connected", "Reconnect to the chat and try again.");
+      return;
+    }
+    socketRef.current.emit("messageReaction", {
+      messageId: message._id,
+      emoji,
+    });
+    setMessageActions(null);
+  };
+
+  const copyMessage = (message) => {
+    const content = message?.text || message?.fileUrl || message?.fileName;
+    if (!content) {
+      Alert.alert("Nothing to copy", "This message has no copyable content.");
+      return;
+    }
+    setMessageActions(null);
+    void copyToClipboard(content);
+  };
+
   const copyToClipboard = async (text) => {
     if (!text) return;
     try {
@@ -1059,6 +1227,32 @@ export default function Chat() {
     }
   };
 
+  const getMessageStatus = (item, mine) => {
+    if (!mine) return null;
+    if (item?.read || item?.status === "seen" || item?.seenAt) {
+      return {
+        label: "Seen",
+        Icon: Eye,
+        color: "#3977d5",
+        backgroundColor: "rgba(57, 119, 213, 0.12)",
+      };
+    }
+    if (item?.status === "delivered" || item?.deliveredAt) {
+      return {
+        label: "Delivered",
+        Icon: Inbox,
+        color: "#16866f",
+        backgroundColor: "rgba(22, 134, 111, 0.12)",
+      };
+    }
+    return {
+      label: "Sent",
+      Icon: Send,
+      color: ChatTokens.muted,
+      backgroundColor: "rgba(120, 130, 140, 0.12)",
+    };
+  };
+
   const AnimatedMessage = ({ item, isMine }) => {
     const isLiked = (item.likes || []).some(
       (like) =>
@@ -1066,14 +1260,26 @@ export default function Chat() {
         getLikeUserId(like) === String(authenticatedUserId),
     );
     const likesCountNum = item.likesCount ?? (item.likes || []).length;
+    const readState = getMessageStatus(item, isMine);
+    const reactionGroups = (item.reactions || []).reduce((groups, reaction) => {
+      if (!reaction?.emoji) return groups;
+      groups[reaction.emoji] = groups[reaction.emoji] || {
+        count: 0,
+        selected: false,
+      };
+      groups[reaction.emoji].count += 1;
+      if (String(reaction.userId) === String(authenticatedUserId)) {
+        groups[reaction.emoji].selected = true;
+      }
+      return groups;
+    }, {});
 
     return (
       <Pressable
         onPress={() => handleMessagePress(item)}
-        onLongPress={() => isMine && confirmDelete(item)}
+        onLongPress={() => setMessageActions(item)}
         style={{
           alignSelf: isMine ? "flex-end" : "flex-start",
-          maxWidth: "80%",
         }}
       >
         <View
@@ -1083,10 +1289,7 @@ export default function Chat() {
           ]}
         >
           {item.text ? (
-            <Text
-              style={styles.messageText}
-              onLongPress={() => copyToClipboard(item.text)}
-            >
+            <Text style={styles.messageText}>
               {item.text}
             </Text>
           ) : null}
@@ -1103,6 +1306,20 @@ export default function Chat() {
                 },
               )}
             </Text>
+            {readState ? (
+              <View
+                accessibilityLabel={`Message ${readState.label.toLowerCase()}`}
+                style={[
+                  styles.messageStatusBadge,
+                  { backgroundColor: readState.backgroundColor },
+                ]}
+              >
+                <readState.Icon size={11} color={readState.color} strokeWidth={2.5} />
+                <Text style={[styles.messageStatusText, { color: readState.color }]}>
+                  {readState.label}
+                </Text>
+              </View>
+            ) : null}
             <TouchableOpacity
               onPress={() => handleLike(item)}
               style={styles.likeButton}
@@ -1125,34 +1342,112 @@ export default function Chat() {
             </TouchableOpacity>
           </View>
         </View>
+        {Object.keys(reactionGroups).length > 0 ? (
+          <View
+            style={[
+              styles.reactionList,
+              { alignSelf: isMine ? "flex-end" : "flex-start" },
+            ]}
+          >
+            {Object.entries(reactionGroups).map(([emoji, reaction]) => (
+              <TouchableOpacity
+                key={emoji}
+                accessibilityLabel={`${emoji} reaction, ${reaction.count}`}
+                onPress={() => applyMessageReaction(item, emoji)}
+                style={[
+                  styles.reactionChip,
+                  reaction.selected && styles.reactionChipSelected,
+                ]}
+              >
+                <Text style={styles.reactionEmoji}>{emoji}</Text>
+                <Text style={styles.reactionCount}>{reaction.count}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
       </Pressable>
     );
   };
 
   return (
     <>
+      <Modal
+        visible={Boolean(messageActions)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMessageActions(null)}
+      >
+        <View style={styles.actionOverlay}>
+          <Pressable
+            accessibilityLabel="Close message actions"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setMessageActions(null)}
+          />
+          <View style={styles.actionSheet}>
+            <View style={styles.actionHandle} />
+            <Text style={styles.actionTitle}>React to message</Text>
+            <View style={styles.reactionPicker}>
+              {MESSAGE_REACTIONS.map((emoji) => (
+                <TouchableOpacity
+                  key={emoji}
+                  accessibilityLabel={`React with ${emoji}`}
+                  onPress={() =>
+                    applyMessageReaction(messageActions, emoji)
+                  }
+                  style={styles.reactionOption}
+                >
+                  <Text style={styles.reactionOptionEmoji}>{emoji}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <View style={styles.actionDivider} />
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => copyMessage(messageActions)}
+              style={styles.messageActionRow}
+            >
+              <Copy size={19} color={ChatTokens.text} />
+              <Text style={styles.messageActionText}>Copy</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => confirmDelete(messageActions)}
+              style={styles.messageActionRow}
+            >
+              <Trash2 size={19} color="#d64545" />
+              <Text style={[styles.messageActionText, styles.deleteActionText]}>
+                Delete
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={deleteModal.visible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
-            <Text style={{ fontSize: 16, marginBottom: 10 }}>
-              Delete this message?
+            <Text style={styles.modalTitle}>Delete message?</Text>
+            <Text style={styles.modalCopy}>
+              This removes the message from this conversation.
             </Text>
-            <View
-              style={{ flexDirection: "row", justifyContent: "space-around" }}
-            >
+            <View style={styles.modalActions}>
               <TouchableOpacity
+                accessibilityLabel="Delete message"
+                accessibilityRole="button"
                 onPress={deleteMessage}
-                style={[styles.modalBtn, { backgroundColor: "#e53935" }]}
+                style={[styles.modalBtn, styles.deleteBtn]}
               >
-                <Text style={{ color: "#fff" }}>Delete</Text>
+                <Text style={styles.deleteTxt}>Delete</Text>
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityLabel="Cancel delete message"
+                accessibilityRole="button"
                 onPress={() =>
                   setDeleteModal({ visible: false, message: null })
                 }
-                style={[styles.modalBtn, { backgroundColor: "#ccc" }]}
+                style={[styles.modalBtn, styles.modalCancelBtn]}
               >
-                <Text>Cancel</Text>
+                <Text style={styles.modalCancelTxt}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1185,6 +1480,20 @@ export default function Chat() {
 
       {previewFile && (
         <View style={styles.previewOverlay}>
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle}>Send file</Text>
+            <TouchableOpacity
+              accessibilityLabel="Close file preview"
+              accessibilityRole="button"
+              onPress={() => {
+                setPreviewFile(null);
+                setPreviewMeta(null);
+              }}
+              style={styles.previewClose}
+            >
+              <X color={ChatTokens.text} size={21} strokeWidth={2} />
+            </TouchableOpacity>
+          </View>
           {previewMeta?.type?.startsWith("image/") ? (
             <Image
               source={{ uri: previewFile }}
@@ -1200,14 +1509,14 @@ export default function Chat() {
             <AudioAttachmentPlayer uri={previewFile} />
           ) : (
             <View style={styles.previewFileRow}>
-              <FileText size={48} color="#fff" />
+              <FileText color={ChatTokens.primary} size={48} strokeWidth={1.8} />
               <Text style={styles.previewFileText}>{previewMeta?.name}</Text>
             </View>
           )}
           {uploading ? (
             <ActivityIndicator
               size="large"
-              color="#fff"
+              color={ChatTokens.primary}
               style={{ marginTop: 20 }}
             />
           ) : (
@@ -1216,7 +1525,7 @@ export default function Chat() {
                 onPress={() => sendFile(previewFile, previewMeta)}
                 style={styles.sendBtn}
               >
-                <Text style={styles.sendTxt}>Send</Text>
+                <Text style={styles.sendTxt}>Send file</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
@@ -1243,37 +1552,26 @@ export default function Chat() {
         }
         keyboardVerticalOffset={0}
       >
-        <View style={styles.headerContainer}>
-          <Image
-            source={
-              profilePic
-                ? { uri: profilePic }
-                : require("../../assets/images/profile.png")
-            }
-            style={styles.profilePic}
-          />
-          <View>
-            <TouchableOpacity
-              onPress={() => {
-                router.push({
-                  pathname: "./user",
-                  params: { phone: receiverId },
-                });
-              }}
-            >
-              <Text style={styles.receiverName}>{receiverName || "User"}</Text>
-              <Text style={styles.receiverStatus}>
-                {receiverTyping
-                  ? "Typing..."
-                  : receiverOnline
-                    ? "Online"
-                    : presenceLoaded
-                      ? `Last seen ${formatLastSeen(receiverLastSeen, now)}`
-                      : "Checking status..."}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <ChatHeader
+          onBack={() => goBackOrFallback(router)}
+          onOpenProfile={() => {
+            router.push({
+              pathname: "./user",
+              params: { phone: receiverId },
+            });
+          }}
+          profilePic={profilePic}
+          receiverName={receiverName}
+          status={
+            receiverTyping
+              ? "Typing..."
+              : receiverOnline
+                ? "Online"
+                : presenceLoaded
+                  ? `Last seen ${formatLastSeen(receiverLastSeen, now)}`
+                  : "Checking status..."
+          }
+        />
 
         <FlatList
           ref={flatListRef}
@@ -1292,64 +1590,25 @@ export default function Chat() {
           }
         />
 
-        {attachmentMenuVisible && (
-          <View style={styles.attachmentMenu}>
-            <TouchableOpacity
-              style={styles.attachmentMenuItem}
-              onPress={() => {
-                setAttachmentMenuVisible(false);
-                pickImage();
-              }}
-              accessibilityRole="button"
-            >
-              <ImageIcon size={20} color="#666" />
-              <Text style={styles.attachmentMenuText}>Image / Video</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.attachmentMenuItem}
-              onPress={() => {
-                setAttachmentMenuVisible(false);
-                pickDocument();
-              }}
-              accessibilityRole="button"
-            >
-              <FileText size={20} color="#666" />
-              <Text style={styles.attachmentMenuText}>Document</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <View
-          style={[
-            styles.inputContainer,
-            {
-              paddingBottom: Math.max(insets.bottom, 10),
-            },
-          ]}
-        >
-          <TouchableOpacity
-            style={styles.iconButton}
-            onPress={() => setAttachmentMenuVisible((visible) => !visible)}
-            accessibilityRole="button"
-            accessibilityLabel="Choose an attachment"
-          >
-            <Paperclip size={20} color="#666" />
-          </TouchableOpacity>
-
-          <TextInput
-            style={styles.textInput}
-            value={input}
-            onChangeText={handleInputChange}
-            placeholder="Type a message..."
-            placeholderTextColor="#999"
-            multiline
-            maxLength={500}
-          />
-
-          <TouchableOpacity style={styles.sendButton} onPress={sendMessage}>
-            <Send size={18} color="#fff" />
-          </TouchableOpacity>
-        </View>
+        <ChatComposer
+          attachmentMenuVisible={attachmentMenuVisible}
+          disabled={!socketConnected || !userId}
+          insetsBottom={insets.bottom}
+          onChangeText={handleInputChange}
+          onPickDocument={() => {
+            setAttachmentMenuVisible(false);
+            pickDocument();
+          }}
+          onPickImage={() => {
+            setAttachmentMenuVisible(false);
+            pickImage();
+          }}
+          onSend={sendMessage}
+          onToggleAttachments={() =>
+            setAttachmentMenuVisible((visible) => !visible)
+          }
+          value={input}
+        />
       </KeyboardAvoidingView>
     </>
   );
@@ -1357,344 +1616,427 @@ export default function Chat() {
 
 const styles = StyleSheet.create({
   container: {
+    backgroundColor: ChatTokens.background,
     flex: 1,
-    backgroundColor: "#ece5dd",
   },
-
-  /** HEADER **/
-  headerContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: "#693486ff",
-    elevation: 3,
-  },
-  profilePic: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    marginRight: 10,
-  },
-  receiverName: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  receiverStatus: {
-    color: "#d0f0d0",
-    fontSize: 12,
-  },
-
-  /** MESSAGE BUBBLES **/
   messageBox: {
+    borderRadius: ChatTokens.bubbleRadius,
+    marginHorizontal: ChatTokens.pageHorizontal,
     marginVertical: 4,
-    marginHorizontal: 8,
-    padding: 10,
-    borderRadius: 16,
     maxWidth: "80%",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
+    padding: ChatTokens.bubblePadding,
   },
   myMessage: {
-    backgroundColor: "#cd640eff",
     alignSelf: "flex-end",
-    borderBottomRightRadius: 4,
+    backgroundColor: ChatTokens.outgoingSurface,
+    borderBottomRightRadius: ChatTokens.ownerCornerRadius,
   },
   theirMessage: {
-    backgroundColor: "#3065b9ff",
     alignSelf: "flex-start",
-    borderBottomLeftRadius: 4,
+    backgroundColor: ChatTokens.incomingSurface,
+    borderBottomColor: ChatTokens.border,
+    borderBottomLeftRadius: ChatTokens.ownerCornerRadius,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: ChatTokens.border,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightColor: ChatTokens.border,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderTopColor: ChatTokens.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   messageText: {
+    color: ChatTokens.text,
     fontSize: 16,
-    color: "#222",
     lineHeight: 22,
   },
-  timestamp: {
-    fontSize: 10,
-    color: "rgba(255,255,255,0.7)",
-    alignSelf: "flex-end",
-    marginTop: 2,
-  },
   messageFooter: {
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-end",
     alignSelf: "flex-end",
-    marginTop: 2,
-  },
-  likeButton: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-  },
-  likeCount: {
-    fontSize: 10,
-    color: "#888",
-  },
-  likeCountActive: {
-    color: "#ff3b30",
-    fontWeight: "600",
-  },
-
-  /** FILE MESSAGES **/
-  filePreview: {
-    marginVertical: 6,
-  },
-  fileInfoRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+    justifyContent: "flex-end",
     marginTop: 4,
   },
+  timestamp: {
+    alignSelf: "flex-end",
+    color: ChatTokens.muted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  messageStatusBadge: {
+    alignItems: "center",
+    borderRadius: 10,
+    flexDirection: "row",
+    gap: 3,
+    marginLeft: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  messageStatusText: {
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  reactionList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 5,
+    marginHorizontal: ChatTokens.pageHorizontal + 4,
+    marginTop: -1,
+  },
+  reactionChip: {
+    alignItems: "center",
+    backgroundColor: ChatTokens.surface,
+    borderColor: ChatTokens.border,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  reactionChipSelected: {
+    backgroundColor: "#E6F4E9",
+    borderColor: ChatTokens.primary,
+  },
+  reactionEmoji: {
+    fontSize: 13,
+  },
+  reactionCount: {
+    color: ChatTokens.text,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  actionOverlay: {
+    alignItems: "stretch",
+    backgroundColor: "rgba(10, 20, 15, 0.42)",
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  actionSheet: {
+    backgroundColor: ChatTokens.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingBottom: 28,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+  },
+  actionHandle: {
+    alignSelf: "center",
+    backgroundColor: ChatTokens.border,
+    borderRadius: 2,
+    height: 4,
+    marginBottom: 18,
+    width: 38,
+  },
+  actionTitle: {
+    color: ChatTokens.text,
+    fontSize: 15,
+    fontWeight: "700",
+    marginBottom: 12,
+    textAlign: "center",
+  },
+  reactionPicker: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  reactionOption: {
+    alignItems: "center",
+    backgroundColor: ChatTokens.background,
+    borderRadius: 22,
+    height: 44,
+    justifyContent: "center",
+    width: 44,
+  },
+  reactionOptionEmoji: {
+    fontSize: 23,
+  },
+  actionDivider: {
+    backgroundColor: ChatTokens.border,
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 14,
+  },
+  messageActionRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 14,
+    minHeight: 48,
+    paddingHorizontal: 4,
+  },
+  messageActionText: {
+    color: ChatTokens.text,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  deleteActionText: {
+    color: "#d64545",
+  },
+  likeButton: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 3,
+    justifyContent: "center",
+    marginLeft: 4,
+    minHeight: ChatTokens.minimumTouchTarget,
+    minWidth: ChatTokens.minimumTouchTarget,
+  },
+  likeCount: {
+    color: ChatTokens.muted,
+    fontSize: 12,
+  },
+  likeCountActive: {
+    color: ChatTokens.primary,
+    fontWeight: "700",
+  },
+  filePreview: {
+    marginTop: 8,
+    maxWidth: 260,
+  },
+  fileInfoRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    marginTop: 8,
+  },
   fileText: {
+    color: ChatTokens.text,
+    flex: 1,
     fontSize: 14,
-    color: "#333",
-    fontWeight: "500",
+    fontWeight: "600",
   },
   fileSizeText: {
-    fontSize: 11,
-    color: "#888",
+    color: ChatTokens.muted,
+    fontSize: 12,
+    marginLeft: 8,
   },
   downloadBtn: {
-    position: "absolute",
-    top: 4,
-    right: 4,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "rgba(0,0,0,0.08)",
-    justifyContent: "center",
     alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.92)",
+    borderColor: ChatTokens.border,
+    borderRadius: 18,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: "center",
+    position: "absolute",
+    right: 6,
+    top: 6,
+    width: 36,
   },
   fileImage: {
-    width: 220,
+    borderRadius: ChatTokens.radiusAttachment,
     height: 180,
-    borderRadius: 10,
+    width: 240,
   },
   fileVideo: {
-    width: 250,
+    backgroundColor: "#101412",
+    borderRadius: ChatTokens.radiusAttachment,
     height: 200,
-    borderRadius: 10,
-    backgroundColor: "#000",
+    width: 260,
   },
   videoAttachmentError: {
-    justifyContent: "center",
     alignItems: "center",
+    backgroundColor: "#101412",
+    borderRadius: ChatTokens.radiusAttachment,
+    justifyContent: "center",
+    minHeight: 96,
     padding: 16,
-    backgroundColor: "#000",
-    borderRadius: 8,
   },
   videoAttachmentErrorText: {
-    color: "#fff",
+    color: "#FFFFFF",
+    fontSize: 14,
     textAlign: "center",
   },
   audioBtn: {
-    padding: 10,
-    backgroundColor: "#e7f0f7",
-    borderRadius: 8,
     alignItems: "center",
+    backgroundColor: ChatTokens.outgoingSurface,
+    borderColor: ChatTokens.border,
+    borderRadius: ChatTokens.radiusAttachment,
+    borderWidth: 1,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   fileBox: {
-    padding: 10,
-    backgroundColor: "#e8f0fe",
-    borderRadius: 8,
-  },
-
-  /** INPUT AREA **/
-  inputContainer: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    backgroundColor: "#f0f0f0",
-    paddingHorizontal: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#ddd",
-  },
-  attachmentMenu: {
-    alignSelf: "flex-start",
-    marginLeft: 10,
-    marginBottom: 8,
-    paddingVertical: 4,
-    backgroundColor: "#fff",
-    borderRadius: 10,
-    elevation: 4,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-  },
-  attachmentMenuItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  attachmentMenuText: {
-    color: "#333",
-    fontSize: 14,
-  },
-  textInput: {
-    flex: 1,
-    minHeight: 42,
-    maxHeight: 120,
-    fontSize: 16,
-    lineHeight: 22,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: "#fff",
-    borderRadius: 22,
+    backgroundColor: ChatTokens.surface,
+    borderColor: ChatTokens.border,
+    borderRadius: ChatTokens.radiusAttachment,
     borderWidth: 1,
-    borderColor: "#e0e0e0",
-    marginRight: 8,
-    color: "#111",
-    textAlignVertical: "center",
-    includeFontPadding: false,
+    minWidth: 210,
+    padding: 12,
   },
-  iconButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#fff",
-    justifyContent: "center",
-    alignItems: "center",
-    marginHorizontal: 2,
-    borderWidth: 1,
-    borderColor: "#e4e4e4",
-    elevation: 1,
-  },
-  sendButton: {
-    width: 42,
-    height: 42,
-    backgroundColor: "#25D366",
-    borderRadius: 21,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 4,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-
-  /** PREVIEW OVERLAY **/
   previewOverlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width,
-    height,
-    backgroundColor: "rgba(0,0,0,0.9)",
-    justifyContent: "center",
     alignItems: "center",
+    backgroundColor: ChatTokens.surface,
+    bottom: 0,
+    justifyContent: "center",
+    left: 0,
+    padding: 24,
+    position: "absolute",
+    right: 0,
+    top: 0,
     zIndex: 999,
   },
+  previewHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 18,
+    width: "100%",
+  },
+  previewTitle: {
+    color: ChatTokens.text,
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  previewClose: {
+    alignItems: "center",
+    height: ChatTokens.minimumTouchTarget,
+    justifyContent: "center",
+    width: ChatTokens.minimumTouchTarget,
+  },
   previewImage: {
-    width: 250,
-    height: 250,
     borderRadius: 12,
+    height: 280,
+    maxWidth: "100%",
+    width: 280,
   },
   previewVideo: {
-    width: 400,
-    height: 600,
+    backgroundColor: "#101412",
     borderRadius: 12,
+    height: 420,
+    maxWidth: "100%",
+    width: 300,
   },
   previewFileRow: {
     alignItems: "center",
     gap: 12,
+    justifyContent: "center",
+    minHeight: 150,
+    width: "100%",
   },
   previewFileText: {
-    color: "#fff",
+    color: ChatTokens.text,
     fontSize: 16,
-    textAlign: "center",
+    fontWeight: "600",
     marginTop: 12,
+    textAlign: "center",
   },
   previewButtons: {
     flexDirection: "row",
-    marginTop: 24,
     gap: 12,
+    marginTop: 24,
   },
   sendBtn: {
-    backgroundColor: "#25D366",
-    paddingVertical: 10,
-    paddingHorizontal: 24,
-    borderRadius: 25,
+    alignItems: "center",
+    backgroundColor: ChatTokens.primary,
+    borderRadius: ChatTokens.radiusControl,
+    justifyContent: "center",
+    minHeight: ChatTokens.minimumTouchTarget,
+    minWidth: 124,
+    paddingHorizontal: 20,
   },
   sendTxt: {
-    color: "#fff",
-    fontWeight: "600",
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
   },
   cancelBtn: {
-    backgroundColor: "#d9534f",
-    paddingVertical: 10,
-    paddingHorizontal: 24,
-    borderRadius: 25,
+    alignItems: "center",
+    borderColor: ChatTokens.border,
+    borderRadius: ChatTokens.radiusControl,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: ChatTokens.minimumTouchTarget,
+    minWidth: 104,
+    paddingHorizontal: 20,
   },
   cancelTxt: {
-    color: "#fff",
-    fontWeight: "600",
+    color: ChatTokens.text,
+    fontSize: 15,
+    fontWeight: "700",
   },
-
-  /** DELETE MODAL **/
   modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.4)",
-    justifyContent: "center",
     alignItems: "center",
+    backgroundColor: "rgba(17,24,28,0.42)",
+    flex: 1,
+    justifyContent: "center",
+    padding: 24,
   },
   modalBox: {
-    backgroundColor: "#fff",
-    padding: 20,
-    borderRadius: 10,
-    width: "80%",
     alignItems: "center",
+    backgroundColor: ChatTokens.surface,
+    borderRadius: 16,
+    padding: 24,
+    width: "100%",
+  },
+  modalTitle: {
+    color: ChatTokens.text,
+    fontSize: 18,
+    fontWeight: "700",
+    marginBottom: 8,
+  },
+  modalCopy: {
+    color: ChatTokens.muted,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 20,
+    textAlign: "center",
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "center",
+    width: "100%",
+  },
+  deleteBtn: {
+    backgroundColor: ChatTokens.danger,
+  },
+  deleteTxt: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+  modalCancelBtn: {
+    backgroundColor: ChatTokens.surface,
+    borderColor: ChatTokens.border,
+    borderWidth: 1,
+  },
+  modalCancelTxt: {
+    color: ChatTokens.text,
+    fontWeight: "700",
   },
   modalBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 6,
-    minWidth: 90,
     alignItems: "center",
-  },
-
-  /** IMAGE ZOOM **/
-  zoomContainer: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.95)",
+    borderRadius: ChatTokens.radiusControl,
     justifyContent: "center",
+    minHeight: ChatTokens.minimumTouchTarget,
+    minWidth: 100,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  zoomContainer: {
     alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.95)",
+    flex: 1,
+    justifyContent: "center",
   },
   zoomImage: {
-    width: width,
-    height: height,
     borderRadius: 10,
+    height,
+    width,
   },
-
-  /** COPY TOAST **/
   copyToast: {
-    position: "absolute",
-    bottom: 80,
-    alignSelf: "center",
-    backgroundColor: "rgba(0,0,0,0.8)",
-    flexDirection: "row",
     alignItems: "center",
+    alignSelf: "center",
+    backgroundColor: ChatTokens.primaryPressed,
+    borderRadius: 20,
+    bottom: 88,
+    flexDirection: "row",
     gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 24,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    position: "absolute",
     zIndex: 1000,
   },
   copyToastText: {
-    color: "#fff",
+    color: "#FFFFFF",
     fontSize: 13,
-    fontWeight: "500",
+    fontWeight: "600",
   },
 });

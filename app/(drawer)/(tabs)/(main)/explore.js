@@ -1,5 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { Plus } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -79,6 +84,7 @@ const MemoizedVideoItem = memo(VideoItem);
 
 export default function Explore() {
   const router = useRouter();
+  const navigation = useNavigation();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const [feedMode, setFeedMode] = useState("forYou");
@@ -115,6 +121,7 @@ export default function Explore() {
   const [listHeight, setListHeight] = useState(0);
   const [appState, setAppState] = useState(AppState.currentState);
   const listRef = useRef(null);
+  const hasLoadedInitialFeedRef = useRef(false);
   const feedModeMountedRef = useRef(false);
   const viewabilityConfig = VIEWABILITY_CONFIG;
 
@@ -135,7 +142,8 @@ export default function Explore() {
 
   useFocusEffect(
     useCallback(() => {
-      setActiveIndex(0);
+      if (hasLoadedInitialFeedRef.current) return;
+      hasLoadedInitialFeedRef.current = true;
       refresh();
     }, [refresh]),
   );
@@ -265,8 +273,18 @@ export default function Explore() {
 
   const handleRefresh = useCallback(() => {
     setActiveIndex(0);
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener("tabPress", () => {
+      if (navigation.isFocused()) {
+        handleRefresh();
+      }
+    });
+    return unsubscribe;
+  }, [navigation, handleRefresh]);
 
   const handleLoadMore = useCallback(() => {
     if (hasMore && !loadingMore && !loading) {

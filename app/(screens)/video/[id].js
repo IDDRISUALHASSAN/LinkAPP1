@@ -21,6 +21,7 @@ import {
     unlikeVideo,
   } from "@/services/videos";
 import { isAuthError, clearAuth } from "@/services/api";
+import { goBackOrFallback } from "@/utils/navigation";
 
 export default function VideoPlayer() {
   const router = useRouter();
@@ -158,7 +159,7 @@ export default function VideoPlayer() {
     return (
       <View style={styles.errorContainer}>
         <Text style={styles.errorText}>Video not found</Text>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => goBackOrFallback(router)}>
           <Text style={styles.backText}>Go back</Text>
         </TouchableOpacity>
       </View>

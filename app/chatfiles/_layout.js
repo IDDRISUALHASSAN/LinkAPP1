@@ -10,7 +10,10 @@ export default function Layout() {
         contentStyle: { backgroundColor: "#f0f4f8" },
       }}
     >
-      <Stack.Screen name="chat" options={{ title: "Chat" }} />
+      <Stack.Screen
+        name="chat"
+        options={{ headerShown: false, title: "Chat" }}
+      />
       <Stack.Screen name="user" options={{ title: "User" }} />
     </Stack>
   );

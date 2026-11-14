@@ -1,19 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import Constants from "expo-constants";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import {
-    ActivityIndicator,
-    Alert,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
-} from "react-native";
+  AuthButton,
+  AuthMessage,
+  AuthScreen,
+  OtpField,
+  authStyles,
+} from "../../components/auth";
+import { API_URL } from "../../services/api";
 
 export default function Auth() {
-  const API_URL = Constants.expoConfig.extra.API_URL;
   const router = useRouter();
   const { userId: paramUserId, phoneNumber: paramPhone } =
     useLocalSearchParams();
@@ -22,43 +20,67 @@ export default function Auth() {
   const [phoneNumber, setPhoneNumber] = useState(paramPhone || "");
   const [isLoading, setIsLoading] = useState(true);
   const [otp, setOtp] = useState("");
+  const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
+  const [message, setMessage] = useState("");
+  const [messageTone, setMessageTone] = useState("error");
+  const redirectTimeout = useRef(null);
 
-  // Load data from params or AsyncStorage
   useEffect(() => {
+    let active = true;
+
     const loadData = async () => {
       try {
         if (paramUserId) {
-          await AsyncStorage.setItem("userId", paramUserId);
-          setUserId(paramUserId);
+          await AsyncStorage.setItem("userId", String(paramUserId));
+          if (active) setUserId(String(paramUserId));
         } else {
           const storedId = await AsyncStorage.getItem("userId");
-          if (storedId) setUserId(storedId);
+          if (storedId && active) setUserId(storedId);
         }
 
         if (paramPhone) {
-          await AsyncStorage.setItem("phoneNumber", paramPhone);
-          setPhoneNumber(paramPhone);
+          await AsyncStorage.setItem("phoneNumber", String(paramPhone));
+          if (active) setPhoneNumber(String(paramPhone));
         } else {
           const storedPhone = await AsyncStorage.getItem("phoneNumber");
-          if (storedPhone) setPhoneNumber(storedPhone);
+          if (storedPhone && active) setPhoneNumber(storedPhone);
         }
       } catch (error) {
         console.error("AsyncStorage error:", error);
-        Alert.alert("Error", "Failed to access local storage.");
+        if (active) setMessage("We could not load your verification details.");
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
+
     loadData();
+    return () => {
+      active = false;
+      if (redirectTimeout.current) clearTimeout(redirectTimeout.current);
+    };
   }, [paramUserId, paramPhone]);
 
   const confirm = async () => {
-    if (!userId)
-      return Alert.alert("Error", "User ID missing, please sign up again.");
-    if (!otp) return Alert.alert("Missing OTP", "OTP is required to continue");
-    if (otp.length !== 6)
-      return Alert.alert("Invalid OTP", "OTP must be 6 digits");
+    if (loading || resending) return;
+    if (!userId) {
+      setMessage("User ID missing. Please sign up again.");
+      setMessageTone("error");
+      return;
+    }
+    if (!otp) {
+      setMessage("Enter the six-digit verification code.");
+      setMessageTone("error");
+      return;
+    }
+    if (otp.length !== 6) {
+      setMessage("The verification code must be six digits.");
+      setMessageTone("error");
+      return;
+    }
+
+    setLoading(true);
+    setMessage("");
 
     try {
       const response = await fetch(`${API_URL}/verify`, {
@@ -66,46 +88,55 @@ export default function Auth() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, otp }),
       });
-
       const data = await response.json();
-      console.log(" Verify Response:", data);
 
-      if (data.success) {
-        const authToken =
-          data.token ||
-          data.accessToken ||
-          data.data?.token ||
-          data.data?.accessToken ||
-          data.user?.token;
-
-        if (!authToken) {
-          Alert.alert(
-            "Verification complete",
-            "Your account was verified. Please sign in to continue.",
-          );
-          router.replace("/");
-          return;
-        }
-
-        await AsyncStorage.multiSet([
-          ["token", String(authToken)],
-          ["phoneNumber", phoneNumber || ""],
-          ["userId", String(data.userId || data.user?._id || userId)],
-        ]);
-        Alert.alert("Success", data.message || "Verification successful!");
-        router.replace("/home");
-      } else {
-        Alert.alert("Verification Failed", data.message || "Invalid OTP.");
+      if (!response.ok || !data.success) {
+        setMessage(data.message || "That verification code is not valid.");
+        setMessageTone("error");
+        return;
       }
+
+      const authToken =
+        data.token ||
+        data.accessToken ||
+        data.data?.token ||
+        data.data?.accessToken ||
+        data.user?.token;
+
+      if (!authToken) {
+        setMessage("Account verified. Please sign in to continue.");
+        setMessageTone("success");
+        redirectTimeout.current = setTimeout(() => router.replace("/"), 900);
+        return;
+      }
+
+      await AsyncStorage.multiSet([
+        ["token", String(authToken)],
+        ["phoneNumber", phoneNumber || ""],
+        ["userId", String(data.userId || data.user?._id || userId)],
+      ]);
+      router.replace("/home");
     } catch (error) {
       console.error("Verification failed:", error);
-      Alert.alert("Error", "Something went wrong, please try again.");
+      setMessage("Network error. Please check your connection and try again.");
+      setMessageTone("error");
+    } finally {
+      setLoading(false);
     }
   };
 
   const resendOtp = async () => {
+    if (loading || resending) return;
+    if (!phoneNumber) {
+      setMessage("Phone number missing. Please sign up again.");
+      setMessageTone("error");
+      return;
+    }
+
+    setResending(true);
+    setMessage("");
+
     try {
-      setResending(true);
       const response = await fetch(`${API_URL}/resend-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -113,89 +144,67 @@ export default function Auth() {
       });
       const data = await response.json();
 
-      console.log("📩 Resend OTP Response:", data);
-      if (data.success) {
-        Alert.alert("OTP Resent", "A new OTP has been sent to your WhatsApp.");
-      } else {
-        Alert.alert("Failed", data.message || "Could not resend OTP.");
+      if (!response.ok || !data.success) {
+        setMessage(data.message || "We could not resend the code.");
+        setMessageTone("error");
+        return;
       }
+
+      setMessage("A new verification code was requested.");
+      setMessageTone("success");
     } catch (error) {
       console.error("Resend OTP error:", error);
-      Alert.alert("Error", "Failed to resend OTP. Please try again.");
+      setMessage("Network error. Please try again.");
+      setMessageTone("error");
     } finally {
       setResending(false);
     }
   };
 
   return (
-    <View style={styles.mainContainer}>
-      {isLoading ? (
-        <ActivityIndicator size="large" color="green" />
-      ) : (
-        <View style={styles.container}>
-          <Text style={styles.header}>Verify Your Account</Text>
-
-          <TextInput
-            placeholder="Enter OTP"
-            value={otp}
-            onChangeText={setOtp}
-            style={styles.input}
-            keyboardType="numeric"
-          />
-
-          <TouchableOpacity style={styles.confirmButton} onPress={confirm}>
-            <Text style={styles.buttonText}>Confirm</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.resendButton}
-            onPress={resendOtp}
-            disabled={resending}
-          >
-            <Text style={styles.resendText}>
-              {resending ? "Resending..." : "Resend OTP"}
-            </Text>
-          </TouchableOpacity>
+    <AuthScreen loading={isLoading} title="Verify account" testID="auth-screen">
+      <View style={authStyles.form}>
+        <View style={authStyles.context}>
+          <Text style={authStyles.contextLabel}>Phone number</Text>
+          <Text style={authStyles.contextValue}>{phoneNumber || "—"}</Text>
         </View>
-      )}
-    </View>
+        <AuthMessage message={message} tone={messageTone} />
+        <OtpField
+          accessibilityHint="Enter the six-digit verification code"
+          label="Verification code"
+          maxLength={6}
+          onChangeText={(value) => {
+            setOtp(value);
+            if (messageTone === "error") setMessage("");
+          }}
+          onSubmitEditing={confirm}
+          placeholder="Enter six-digit code"
+          returnKeyType="done"
+          value={otp}
+        />
+        <AuthButton
+          busyLabel="Verifying…"
+          label="Verify account"
+          loading={loading}
+          onPress={confirm}
+          style={{ marginTop: 8 }}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ busy: resending, disabled: loading || resending }}
+          disabled={loading || resending}
+          onPress={resendOtp}
+          style={({ pressed }) => [
+            authStyles.secondaryButton,
+            { borderColor: "transparent", marginTop: 4 },
+            pressed && { opacity: 0.6 },
+          ]}
+        >
+          <Text style={authStyles.footerLink}>
+            {resending ? "Resending…" : "Resend code"}
+          </Text>
+        </Pressable>
+      </View>
+    </AuthScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  mainContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#fff",
-  },
-  container: {
-    width: "90%",
-    maxWidth: 350,
-    backgroundColor: "#e1e5ee",
-    borderRadius: 12,
-    padding: 25,
-    alignItems: "center",
-  },
-  header: { fontSize: 22, fontWeight: "bold", marginBottom: 20 },
-  input: {
-    width: "100%",
-    height: 45,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#d0d7de",
-    backgroundColor: "#fff",
-    paddingHorizontal: 10,
-    marginBottom: 15,
-  },
-  confirmButton: {
-    backgroundColor: "#2e7d32",
-    width: "100%",
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-  resendButton: { marginTop: 15 },
-  resendText: { color: "#2e7d32", fontSize: 15, fontWeight: "500" },
-});

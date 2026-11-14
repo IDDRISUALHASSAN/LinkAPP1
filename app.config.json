@@ -1,4 +1,4 @@
-{
+﻿{
   "expo": {
     "name": "LinkApp",
     "slug": "LinkApp",
@@ -70,7 +70,7 @@
       "reactCompiler": true
     },
     "extra": {
-      "API_URL": "https://linkapp2.onrender.com",
+      "API_URL": "http://localhost:3000",
       "router": {},
       "eas": {
         "projectId": "2d2bbb6f-3d43-41fd-9ef8-381bd17394cf"
@@ -78,3 +78,4 @@
     }
   }
 }
+

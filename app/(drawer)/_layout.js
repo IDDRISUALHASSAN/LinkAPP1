@@ -1,4 +1,5 @@
 import { Drawer } from "expo-router/drawer";
+
 import {
   Home,
   Users,
@@ -6,11 +7,10 @@ import {
   Settings,
   LogOut,
   Bell,
-  Menu,
   MessageSquareMore,
 } from "lucide-react-native";
-import { Pressable, StyleSheet, Text, View, AppState } from "react-native";
-import HeaderBell from "@/components/HeaderBell";
+
+import { StyleSheet, Text, View, AppState } from "react-native";
 import { useInquiryCount, refreshInquiryCount } from "@/components/inquiries/inquiryStore";
 import { attachInquirySocket } from "@/components/inquiries/inquirySocketBridge";
 import { useFocusEffect } from "expo-router";
@@ -50,23 +50,9 @@ export default function DrawerLayout() {
   return (
     <Drawer
       initialRouteName="(tabs)"
-      screenOptions={({ navigation }) => ({
-        headerShown: true,
-        headerStyle: { backgroundColor: "#05a31dff" },
-        headerTintColor: "#fff",
-        headerTitleStyle: { fontWeight: "bold" },
-        headerLeft: () => (
-          <Pressable
-            onPress={() => navigation?.toggleDrawer?.()}
-            style={styles.menuButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open navigation menu"
-            hitSlop={10}
-          >
-            <Menu size={24} color="#fff" />
-          </Pressable>
-        ),
-        headerRight: () => <HeaderBell />,
+      backBehavior="history"
+      screenOptions={{
+        headerShown: false,
         drawerType: "front",
         drawerStyle: { width: 280, backgroundColor: "#fff" },
         overlayColor: "rgba(0, 0, 0, 0.45)",
@@ -75,7 +61,7 @@ export default function DrawerLayout() {
         drawerActiveBackgroundColor: "#eaf7ec",
         drawerLabelStyle: { fontSize: 15, fontWeight: "600" },
         drawerInactiveTintColor: "#555",
-      })}
+      }}
     >
       <Drawer.Screen
         name="(tabs)"
@@ -161,12 +147,6 @@ export default function DrawerLayout() {
 }
 
 const styles = StyleSheet.create({
-  menuButton: {
-    width: 48,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   badge: {
     minWidth: 18,
     height: 18,
