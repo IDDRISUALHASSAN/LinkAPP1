@@ -112,7 +112,6 @@ function VideoItem({
   const [playbackProgress, setPlaybackProgress] = useState(0);
 
   const playableVideoUrl = getPlayableVideoUrl(video?.videoUrl);
-  console.log("[VideoItem] Original videoUrl:", video?.videoUrl, "Playable URL:", playableVideoUrl);
   const playerSource = playableVideoUrl
     ? { uri: playableVideoUrl, contentType: "progressive" }
     : null;
@@ -129,17 +128,9 @@ function VideoItem({
     const subscription = player.addListener("statusChange", (payload) => {
       setVideoStatus(payload.status);
       if (payload.status === "error") {
-        const errMsg = payload.error?.message || JSON.stringify(payload.error) || "This video could not be played.";
-        console.error("=== VIDEO PLAYBACK ERROR ===");
-        console.error("Status:", payload.status);
-        console.error("Error object:", payload.error);
-        console.error("Error message:", payload.error?.message);
-        console.error("Error code:", payload.error?.code);
-        console.error("Error name:", payload.error?.name);
-        console.error("Full payload:", JSON.stringify(payload, null, 2));
-        console.error("Playable URL was:", playableVideoUrl);
-        console.error("Original URL was:", video?.videoUrl);
-        setVideoError(errMsg);
+        setVideoError(
+          "This video couldn’t be played. Check your connection and try again.",
+        );
       } else if (payload.status === "readyToPlay") {
         setVideoError(null);
       }
@@ -176,10 +167,10 @@ function VideoItem({
 
     if (shouldPlay) {
       const playResult = player.play();
-      playResult?.catch?.((error) => {
-        const message = error?.message || "This video could not be played.";
-        console.error("Video play request failed:", error);
-        setVideoError(message);
+      playResult?.catch?.(() => {
+        setVideoError(
+          "This video couldn’t be played. Check your connection and try again.",
+        );
       });
     } else {
       player.pause();
@@ -193,7 +184,9 @@ function VideoItem({
 
     const timeoutId = setTimeout(() => {
       if (player.status !== "readyToPlay") {
-        setVideoError("Video is taking too long to load.");
+        setVideoError(
+          "This video is taking longer than expected. Check your connection and try again.",
+        );
       }
     }, 15000);
 
@@ -215,18 +208,9 @@ function VideoItem({
   if (!playableVideoUrl) {
     return (
       <View style={[styles.videoError, { height: itemHeight || 300 }]}>
-        <Text style={styles.videoErrorText}>Invalid video URL</Text>
-        <Text style={styles.videoErrorDetail}>{video?.videoUrl || "undefined"}</Text>
-      </View>
-    );
-  }
-
-  // If no playable URL, show error state
-  if (!playableVideoUrl) {
-    return (
-      <View style={[styles.videoError, { height: itemHeight || 300 }]}>
-        <Text style={styles.videoErrorText}>Invalid video URL</Text>
-        <Text style={styles.videoErrorDetail}>{video?.videoUrl || "undefined"}</Text>
+        <Text style={styles.videoErrorText}>
+          This video isn’t available right now.
+        </Text>
       </View>
     );
   }
@@ -258,10 +242,11 @@ function VideoItem({
           throw playError;
         });
       }
-    } catch (error) {
-      const message = error?.message || "This video could not be played.";
+    } catch {
       setVideoStatus("error");
-      setVideoError(message);
+      setVideoError(
+        "This video couldn’t be played. Check your connection and try again.",
+      );
     }
   };
 
@@ -748,11 +733,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     backgroundColor: "rgba(0,0,0,0.5)",
-  },
-  videoErrorDetail: {
-    color: "#888",
-    fontSize: 12,
-    textAlign: "center",
   },
 });
 

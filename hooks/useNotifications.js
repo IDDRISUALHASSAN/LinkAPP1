@@ -28,6 +28,9 @@ import {
 } from "../services/unreadStore";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+const isNetworkFailure = (error) =>
+  /network error|timed out|failed to fetch/i.test(error?.message || "");
+
 export default function useNotifications() {
   const router = useRouter();
   const notificationUnsubscribeRef = useRef(null);
@@ -52,7 +55,7 @@ export default function useNotifications() {
     } catch (err) {
       if (isAuthError(err)) {
         await handleAuthError();
-      } else {
+      } else if (!isNetworkFailure(err)) {
         console.error("Unread count error:", err);
       }
     }
@@ -99,7 +102,7 @@ export default function useNotifications() {
     } catch (err) {
       if (isAuthError(err)) {
         await handleAuthError();
-      } else {
+      } else if (!isNetworkFailure(err)) {
         console.error("Unread chat count error:", err);
       }
     }

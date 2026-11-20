@@ -10,6 +10,7 @@ import {
 } from "@/services/videos";
 import { clearAuth, isAuthError } from "@/services/api";
 import { uploadProfilePicture } from "@/services/settings";
+import { prepareProfilePictureForUpload } from "@/utils/profilePicture";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
@@ -21,6 +22,8 @@ import {
     MessageSquareMore,
     MoreVertical,
     Play,
+    RotateCcw,
+    RotateCw,
     Trash2,
 } from "lucide-react-native";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
@@ -68,6 +71,7 @@ export default function Profile() {
    const [uploadingPic, setUploadingPic] = useState(false);
    const [pendingPicUri, setPendingPicUri] = useState(null);
    const [picPreviewVisible, setPicPreviewVisible] = useState(false);
+   const [picRotation, setPicRotation] = useState(0);
    const [menuVideo, setMenuVideo] = useState(null);
    const [deletingVideo, setDeletingVideo] = useState(false);
    const [deleteVideoError, setDeleteVideoError] = useState("");
@@ -230,19 +234,23 @@ export default function Profile() {
 
     if (!result.canceled && result.assets?.[0]) {
       setPendingPicUri(result.assets[0].uri);
+      setPicRotation(0);
       setPicPreviewVisible(true);
     }
   };
 
-  const uploadImage = async (uri) => {
+  const uploadImage = async (uri, rotation = 0) => {
     setUploadingPic(true);
+    let uploaded = false;
     try {
-      const data = await uploadProfilePicture(uri);
+      const uploadUri = await prepareProfilePictureForUpload(uri, rotation);
+      const data = await uploadProfilePicture(uploadUri);
       console.log("[profile pic] Response:", JSON.stringify(data));
 
       const newUrl = data.profilePic || data.imageUrl || data.settings?.profilePic;
       if (newUrl) {
         setProfileUser((prev) => ({ ...prev, profilePic: newUrl }));
+        uploaded = true;
         Alert.alert("Success", "Profile picture updated!");
       } else {
         Alert.alert("Upload failed", data.message || "Server returned no picture URL.");
@@ -252,19 +260,23 @@ export default function Profile() {
       Alert.alert("Error", _err.message || "Upload failed");
     } finally {
       setUploadingPic(false);
-      setPendingPicUri(null);
-      setPicPreviewVisible(false);
+      if (uploaded) {
+        setPendingPicUri(null);
+        setPicRotation(0);
+        setPicPreviewVisible(false);
+      }
     }
   };
 
   const confirmProfilePic = () => {
     if (!pendingPicUri || uploadingPic) return;
-    uploadImage(pendingPicUri);
+    uploadImage(pendingPicUri, picRotation);
   };
 
   const cancelProfilePic = () => {
     if (uploadingPic) return;
     setPendingPicUri(null);
+    setPicRotation(0);
     setPicPreviewVisible(false);
   };
 
@@ -451,12 +463,44 @@ export default function Profile() {
           <View style={styles.previewOverlay}>
             <View style={[styles.previewCard, { backgroundColor: isDark ? "#1c1c1e" : "#fff" }]}>
               <Text style={[styles.previewTitle, { color: isDark ? "#fff" : "#222" }]}>
-                Set profile picture?
+                Edit profile photo
               </Text>
-              <Image
-                source={{ uri: pendingPicUri || "" }}
-                style={styles.previewImage}
-              />
+              <Text style={[styles.previewHint, { color: isDark ? "#aaa" : "#777" }]}>
+                Crop your photo, then rotate it until it looks right.
+              </Text>
+              <View style={styles.previewImageFrame}>
+                <Image
+                  source={{ uri: pendingPicUri || "" }}
+                  style={[
+                    styles.previewImage,
+                    { transform: [{ rotate: `${picRotation}deg` }] },
+                  ]}
+                />
+              </View>
+              <View style={styles.rotateActions}>
+                <TouchableOpacity
+                  accessibilityLabel="Rotate photo left"
+                  style={[styles.rotateButton, { borderColor: isDark ? "#444" : "#ddd" }]}
+                  onPress={() => setPicRotation((rotation) => (rotation + 270) % 360)}
+                  disabled={uploadingPic}
+                >
+                  <RotateCcw size={18} color={isDark ? "#fff" : "#333"} />
+                  <Text style={[styles.rotateButtonText, { color: isDark ? "#fff" : "#333" }]}>
+                    Rotate left
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityLabel="Rotate photo right"
+                  style={[styles.rotateButton, { borderColor: isDark ? "#444" : "#ddd" }]}
+                  onPress={() => setPicRotation((rotation) => (rotation + 90) % 360)}
+                  disabled={uploadingPic}
+                >
+                  <RotateCw size={18} color={isDark ? "#fff" : "#333"} />
+                  <Text style={[styles.rotateButtonText, { color: isDark ? "#fff" : "#333" }]}>
+                    Rotate right
+                  </Text>
+                </TouchableOpacity>
+              </View>
               <View style={styles.previewActionsRow}>
                 <TouchableOpacity
                   style={[styles.previewBtn, styles.secondaryBtn]}
@@ -473,7 +517,7 @@ export default function Profile() {
                   {uploadingPic ? (
                     <ActivityIndicator size="small" color="#fff" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>Upload</Text>
+                    <Text style={styles.primaryBtnText}>Upload photo</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -724,14 +768,45 @@ const styles = StyleSheet.create({
   previewTitle: {
     fontSize: 16,
     fontWeight: "600",
+    marginBottom: 6,
+  },
+  previewHint: {
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: "center",
     marginBottom: 16,
+  },
+  previewImageFrame: {
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    overflow: "hidden",
+    marginBottom: 14,
+    backgroundColor: "#eee",
   },
   previewImage: {
     width: 220,
     height: 220,
     borderRadius: 110,
-    marginBottom: 20,
-    backgroundColor: "#eee",
+  },
+  rotateActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 18,
+  },
+  rotateButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  rotateButtonText: {
+    fontSize: 13,
+    fontWeight: "600",
   },
   previewActionsRow: {
     flexDirection: "row",

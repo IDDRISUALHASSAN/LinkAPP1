@@ -9,6 +9,7 @@ import {
   authStyles,
 } from "../../../components/auth";
 import { API_URL } from "../../../services/api";
+import { normalizePhoneNumber } from "../../../services/phoneUtils";
 
 export default function ForgotPassword() {
   const router = useRouter();
@@ -27,9 +28,17 @@ export default function ForgotPassword() {
   const handleResetPassword = async () => {
     if (loading) return;
 
-    const normalizedPhone = phoneNumber.trim();
-    if (!normalizedPhone) {
+    const rawPhone = phoneNumber.trim();
+    const normalizedPhone = normalizePhoneNumber(rawPhone);
+    
+    if (!rawPhone) {
       setMessage("Enter your phone number to continue.");
+      setMessageTone("error");
+      return;
+    }
+    
+    if (!normalizedPhone) {
+      setMessage("Invalid phone number format. Use international format (e.g., +233XXXXXXXXX).");
       setMessageTone("error");
       return;
     }

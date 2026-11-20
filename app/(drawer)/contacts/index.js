@@ -2,17 +2,17 @@ import Constants from "expo-constants";
 import * as ContactsAPI from "expo-contacts";
 import { getLocales } from "expo-localization";
 import { useRouter } from "expo-router";
-import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Image,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
+import { normalizePhoneNumber } from "../../../services/phoneUtils";
 
 export default function Contacts() {
   const [contacts, setContacts] = useState([]);
@@ -39,32 +39,15 @@ export default function Contacts() {
 
       const countryCode = getLocales()[0]?.regionCode || "GH";
 
-      // ✅ Normalize phone numbers
+      // ✅ Normalize phone numbers using shared utility
       const phoneNumbers = data
         .flatMap(
           (c) =>
             c.phoneNumbers?.map((p) => {
-              let raw = p.number.replace(/\s+/g, "").replace(/[^0-9+]/g, ""); // keep digits and +
-              if (!raw) return null;
-
-              try {
-                const parsed = parsePhoneNumberFromString(raw, countryCode);
-                if (parsed && parsed.isValid()) {
-                  return parsed.number;
-                } else if (
-                  raw.startsWith("0") &&
-                  raw.length >= 9 &&
-                  countryCode === "GH"
-                ) {
-                  return "+233" + raw.substring(1);
-                }
-                return null;
-              } catch {
-                return null;
-              }
+              return normalizePhoneNumber(p.number, countryCode);
             }) || [],
         )
-        .filter((num) => num && num.length >= 10 && num.startsWith("+"));
+        .filter(Boolean);
 
       //  Send to backend
       const response = await fetch(`${API_URL}/users`, {

@@ -10,6 +10,7 @@ import {
   authStyles,
 } from "../../components/auth";
 import { API_URL } from "../../services/api";
+import { normalizePhoneNumber } from "../../services/phoneUtils";
 
 export default function Signup() {
   const router = useRouter();
@@ -24,9 +25,16 @@ export default function Signup() {
     if (loading) return;
 
     const normalizedName = name.trim();
-    const normalizedPhone = phoneNumber.trim();
-    if (!normalizedName || !normalizedPhone || !password) {
+    const rawPhone = phoneNumber.trim();
+    const normalizedPhone = normalizePhoneNumber(rawPhone);
+    
+    if (!normalizedName || !rawPhone || !password) {
       setMessage("Complete your name, phone number, and password.");
+      return;
+    }
+    
+    if (!normalizedPhone) {
+      setMessage("Invalid phone number format. Use international format (e.g., +233XXXXXXXXX).");
       return;
     }
 

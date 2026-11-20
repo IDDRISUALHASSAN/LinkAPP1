@@ -10,6 +10,7 @@ import {
   authStyles,
 } from "../../components/auth";
 import { API_URL } from "../../services/api";
+import { normalizePhoneNumber } from "../../services/phoneUtils";
 
 export default function Auth() {
   const router = useRouter();
@@ -112,7 +113,7 @@ export default function Auth() {
 
       await AsyncStorage.multiSet([
         ["token", String(authToken)],
-        ["phoneNumber", phoneNumber || ""],
+        ["phoneNumber", normalizePhoneNumber(phoneNumber) || ""],
         ["userId", String(data.userId || data.user?._id || userId)],
       ]);
       router.replace("/home");
@@ -133,6 +134,13 @@ export default function Auth() {
       return;
     }
 
+    const normalizedPhone = normalizePhoneNumber(phoneNumber);
+    if (!normalizedPhone) {
+      setMessage("Invalid phone number format.");
+      setMessageTone("error");
+      return;
+    }
+
     setResending(true);
     setMessage("");
 
@@ -140,7 +148,7 @@ export default function Auth() {
       const response = await fetch(`${API_URL}/resend-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ PhoneNumber: phoneNumber }),
+        body: JSON.stringify({ PhoneNumber: normalizedPhone }),
       });
       const data = await response.json();
 

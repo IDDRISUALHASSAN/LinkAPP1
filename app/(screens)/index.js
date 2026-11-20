@@ -18,6 +18,7 @@ import {
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { registerCurrentDeviceForPush } from "../../services/notifications";
 import { notifyAuthStateChanged } from "../../services/api";
+import { normalizePhoneNumber } from "../../services/phoneUtils";
 
 export default function Home() {
   const API_URL = Constants.expoConfig.extra.API_URL;
@@ -47,12 +48,18 @@ export default function Home() {
         return;
       }
 
+      const normalizedPhone = normalizePhoneNumber(PhoneNumber);
+      if (!normalizedPhone) {
+        Alert.alert("Invalid Phone Number", "Please enter a valid phone number (e.g., +233XXXXXXXXX).");
+        return;
+      }
+
       setLoadingLogin(true);
 
       const respond = await fetch(`${API_URL}/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ PhoneNumber, password }),
+        body: JSON.stringify({ PhoneNumber: normalizedPhone, password }),
       });
 
       const data = await respond.json();
@@ -77,7 +84,7 @@ export default function Home() {
         Alert.alert("Success", "Login successful ");
 
         await AsyncStorage.setItem("token", String(authToken));
-        await AsyncStorage.setItem("phoneNumber", PhoneNumber);
+        await AsyncStorage.setItem("phoneNumber", normalizedPhone);
 
         const userId = data.userId || data.user?._id;
         if (userId) {
@@ -89,7 +96,7 @@ export default function Home() {
 
         registerCurrentDeviceForPush(API_URL, {
           userId,
-          phoneNumber: PhoneNumber,
+          phoneNumber: normalizedPhone,
         }).catch((error) => {
           console.warn("Push notification registration failed:", error.message);
         });

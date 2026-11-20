@@ -560,6 +560,8 @@ export default function Chat() {
   const typingTimeoutRef = useRef(null);
   const now = usePresenceClock();
   const [messages, setMessages] = useState([]);
+  const [loadingMessages, setLoadingMessages] = useState(true);
+  const [chatLoadError, setChatLoadError] = useState("");
   const [input, setInput] = useState("");
   const [userId, setUserId] = useState(null);
   const [authenticatedUserId, setAuthenticatedUserId] = useState(null);
@@ -858,6 +860,29 @@ export default function Chat() {
 
   useEffect(() => {
     if (!userId || !receiverId) return;
+    let active = true;
+    let historyTimeout = null;
+
+    const startHistoryLoad = () => {
+      setLoadingMessages(true);
+      setChatLoadError("");
+      if (historyTimeout) clearTimeout(historyTimeout);
+      historyTimeout = setTimeout(() => {
+        if (!active) return;
+        setLoadingMessages(false);
+        setChatLoadError(
+          "We couldn’t load this conversation. Check your connection and try again.",
+        );
+      }, 20000);
+    };
+
+    const finishHistoryLoad = () => {
+      if (historyTimeout) clearTimeout(historyTimeout);
+      historyTimeout = null;
+      setLoadingMessages(false);
+    };
+
+    startHistoryLoad();
     setActiveNotificationChat(receiverId);
     const newSocket = io(`${API_URL}`, { transports: ["websocket"] });
     socketRef.current = newSocket;
@@ -868,6 +893,7 @@ export default function Chat() {
         state: isActive ? "active" : "background",
       });
       if (isActive) {
+        startHistoryLoad();
         newSocket.emit("viewChat", {
           phoneNumber: userId,
           chatWith: receiverId,
@@ -915,6 +941,8 @@ export default function Chat() {
     });
 
     newSocket.on("history", (history) => {
+      finishHistoryLoad();
+      setChatLoadError("");
       setMessages(dedupeMessages(Array.isArray(history) ? history : []));
       setTimeout(
         () => flatListRef.current?.scrollToEnd({ animated: false }),
@@ -1058,6 +1086,8 @@ export default function Chat() {
     );
 
     return () => {
+      active = false;
+      if (historyTimeout) clearTimeout(historyTimeout);
       clearTimeout(typingTimeoutRef.current);
       newSocket.emit("stopTyping", { from: userId, to: receiverId });
       newSocket.emit("leaveChat", { phoneNumber: userId });
@@ -1584,7 +1614,44 @@ export default function Chat() {
           renderItem={({ item }) => (
             <AnimatedMessage item={item} isMine={item.from === userId} />
           )}
-          contentContainerStyle={{ paddingBottom: 14 + insets.bottom }}
+          contentContainerStyle={{
+            flexGrow: 1,
+            paddingBottom: 14 + insets.bottom,
+          }}
+          ListEmptyComponent={
+            <View style={styles.emptyChatState}>
+              {loadingMessages ? (
+                <>
+                  <ActivityIndicator
+                    accessibilityLabel="Loading chat history"
+                    color={ChatTokens.primary}
+                    size="large"
+                  />
+                  <Text style={styles.emptyChatText}>
+                    Loading chat history…
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.emptyChatText}>
+                  {chatLoadError || "No messages yet. Start the conversation."}
+                </Text>
+              )}
+            </View>
+          }
+          ListHeaderComponent={
+            loadingMessages && messages.length > 0 ? (
+              <View style={styles.historyLoadingRow}>
+                <ActivityIndicator
+                  accessibilityLabel="Loading chat history"
+                  color={ChatTokens.primary}
+                  size="small"
+                />
+                <Text style={styles.historyLoadingText}>
+                  Loading chat history…
+                </Text>
+              </View>
+            ) : null
+          }
           onContentSizeChange={() =>
             flatListRef.current?.scrollToEnd({ animated: true })
           }
@@ -1618,6 +1685,29 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: ChatTokens.background,
     flex: 1,
+  },
+  historyLoadingRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  historyLoadingText: {
+    color: ChatTokens.muted,
+    fontSize: 13,
+    marginLeft: 8,
+  },
+  emptyChatState: {
+    alignItems: "center",
+    flex: 1,
+    gap: 10,
+    justifyContent: "center",
+    paddingHorizontal: 24,
+  },
+  emptyChatText: {
+    color: ChatTokens.muted,
+    fontSize: 14,
+    textAlign: "center",
   },
   messageBox: {
     borderRadius: ChatTokens.bubbleRadius,

@@ -346,6 +346,7 @@ export default function CommentSheet({
                 renderItem={renderItem}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+                style={{ flex: 1 }}
                 contentContainerStyle={{
                   paddingHorizontal: 16,
                   paddingTop: 8,
@@ -359,7 +360,7 @@ export default function CommentSheet({
             )}
 
             <KeyboardAvoidingView
-              behavior={Platform.OS === "ios" ? "padding" : undefined}
+              behavior={Platform.OS === "ios" ? "padding" : "height"}
               keyboardVerticalOffset={0}
               style={[
                 styles.inputContainer,
@@ -437,6 +438,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     overflow: "hidden",
+    justifyContent: "flex-end",
   },
   handle: {
     width: 40,
@@ -497,14 +499,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   inputContainer: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
     borderTopWidth: 1,
     paddingTop: 8,
-    zIndex: 2,
-    elevation: 2,
   },
   replyChip: {
     flexDirection: "row",

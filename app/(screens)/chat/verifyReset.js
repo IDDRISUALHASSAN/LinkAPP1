@@ -10,6 +10,7 @@ import {
   authStyles,
 } from "../../../components/auth";
 import { API_URL } from "../../../services/api";
+import { normalizePhoneNumber } from "../../../services/phoneUtils";
 
 export default function VerifyReset() {
   const router = useRouter();
@@ -32,8 +33,16 @@ export default function VerifyReset() {
   const handleVerifyOTP = async () => {
     if (loading) return;
 
+    const normalizedPhone = normalizePhoneNumber(phoneNumber);
+    
     if (!otp || !newPassword || !phoneNumber) {
       setMessage("Enter the code, new password, and phone number.");
+      setMessageTone("error");
+      return;
+    }
+    
+    if (!normalizedPhone) {
+      setMessage("Invalid phone number format.");
       setMessageTone("error");
       return;
     }
@@ -46,7 +55,7 @@ export default function VerifyReset() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          PhoneNumber: phoneNumber,
+          PhoneNumber: normalizedPhone,
           otp,
           newPassword,
         }),

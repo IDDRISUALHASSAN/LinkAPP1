@@ -95,8 +95,12 @@ export default function useVideoFeed(onAuthError, feedMode = "forYou") {
         setHasMore(Boolean(nextHasMore));
         setError(null);
       } catch (err) {
-        console.error("Load videos error:", err);
-        setError(err.message || "Failed to load videos");
+        console.warn("Load videos error:", err?.message || err);
+        setError(
+          typeof err?.message === "string" && err.message.trim()
+            ? err.message
+            : "Something went wrong while loading videos. Please try again.",
+        );
         if (isAuthError(err) && onAuthError) {
           onAuthError(err);
         }
