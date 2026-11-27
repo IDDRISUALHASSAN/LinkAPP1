@@ -34,27 +34,54 @@ export async function uploadProfilePicture(imageUri) {
   }
 
   const headers = await getAuthHeaders();
-  console.log("[uploadProfilePicture] Uploading to:", `${API_URL}/me/profile-picture`);
-  console.log("[uploadProfilePicture] Auth header present:", !!headers.Authorization);
-  const res = await fetch(`${API_URL}/me/profile-picture`, {
-    method: "POST",
-    headers,
-    body: formData,
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60_000);
+  let res;
+  try {
+    res = await fetch(`${API_URL}/me/profile-picture`, {
+      method: "POST",
+      headers,
+      body: formData,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error("Photo upload timed out. Please try again.");
+    }
+    throw new Error("Could not upload your photo. Check your connection and try again.");
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
   const text = await res.text();
   let data;
   try {
-    data = JSON.parse(text);
+    const parsed = JSON.parse(text);
+    data = parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     data = { message: text || "Invalid response" };
   }
-  console.log("[uploadProfilePicture] Response status:", res.status, "data:", data);
   if (!res.ok) {
     const err = new Error(data.message || `Upload failed (${res.status})`);
     err.status = res.status;
     throw err;
   }
-  return data;
+  if (data.success === false) {
+    throw new Error(data.message || "The server could not save your profile photo.");
+  }
+
+  const profilePic = data.profilePic || data.imageUrl || data.settings?.profilePic;
+  if (typeof profilePic !== "string" || !profilePic.trim()) {
+    throw new Error(data.message || "The server did not return the saved profile photo.");
+  }
+
+  return {
+    ...data,
+    profilePic,
+    settings: data.settings
+      ? { ...data.settings, profilePic }
+      : data.settings,
+  };
 }
 
 export async function blockUser(userId) {

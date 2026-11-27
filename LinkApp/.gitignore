@@ -33,6 +33,12 @@ yarn-error.*
 # local env files
 .env*.local
 
+# Firebase service-account credentials (never commit private keys)
+googleServiceAccountKey.json
+*-firebase-adminsdk-*.json
+*service-account*.json
+*service_account*.json
+
 # typescript
 *.tsbuildinfo
 

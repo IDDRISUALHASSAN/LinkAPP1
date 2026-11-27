@@ -94,10 +94,7 @@ export default function Home() {
         }
         notifyAuthStateChanged(userId ? String(userId) : null);
 
-        registerCurrentDeviceForPush(API_URL, {
-          userId,
-          phoneNumber: normalizedPhone,
-        }).catch((error) => {
+        registerCurrentDeviceForPush(API_URL).catch((error) => {
           console.warn("Push notification registration failed:", error.message);
         });
 

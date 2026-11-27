@@ -19,11 +19,9 @@ const handleNotificationResponse = (response, router) => {
 
     // Video notification: navigate to the video player
     const videoId = data?.videoId;
-    const notifType = data?.type;
 
-    if (videoId && notifType) {
-      const id =
-        typeof videoId === "string" ? videoId : JSON.stringify(videoId);
+    if (videoId) {
+      const id = String(videoId);
       router.push({
         pathname: "/(screens)/video/[id]",
         params: { id },

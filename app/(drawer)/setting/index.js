@@ -389,7 +389,7 @@ export default function SettingScreen() {
         mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        quality: 1,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
@@ -415,10 +415,11 @@ export default function SettingScreen() {
         picRotation,
       );
       const res = await uploadProfilePicture(uploadUri);
-      if (res?.settings) setSettings(res.settings);
-      else if (res?.profilePic)
-        setSettings((s) => ({ ...(s || {}), profilePic: res.profilePic }));
-      else throw new Error("No profile picture returned from server");
+      setSettings((current) => ({
+        ...(current || {}),
+        ...(res.settings || {}),
+        profilePic: res.profilePic,
+      }));
       setPicPreviewVisible(false);
       uploaded = true;
     } catch (e) {
@@ -1012,19 +1013,32 @@ export default function SettingScreen() {
             >
               Edit profile
             </Text>
-            <View style={{ alignItems: "center", marginBottom: 12 }}>
-              <UserAvatar
-                uri={pendingPicUri || settings?.profilePic}
-                size={72}
-                showBorder
-              />
+            <View style={{ alignItems: "center", marginBottom: 16 }}>
+              <View
+                style={[
+                  styles.profilePickerWrapper,
+                  {
+                    width: 88,
+                    height: 88,
+                    borderColor: isDark ? "#333" : "#ddd",
+                    backgroundColor: isDark ? "#1a1a1a" : "#eee",
+                  },
+                ]}
+              >
+                <UserAvatar
+                  uri={pendingPicUri || settings?.profilePic}
+                  size={84}
+                  showBorder
+                  style={styles.profilePickerImage}
+                />
+              </View>
               <TouchableOpacity
                 onPress={pickProfilePic}
                 disabled={uploadingPic}
-                style={{ marginTop: 8 }}
+                style={[styles.profilePickerButton, { marginTop: 8 }]}
               >
-                <Text style={{ color: "#05a31dff", fontWeight: "600" }}>
-                  {uploadingPic ? "Uploading..." : "Change photo"}
+                <Text style={{ color: "#05a31dff", fontWeight: "600", fontSize: 14 }}>
+                  {uploadingPic ? "Uploading…" : "Change photo"}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1101,21 +1115,49 @@ export default function SettingScreen() {
               { backgroundColor: isDark ? "#1e1e1e" : "#fff" },
             ]}
           >
-            <Text style={[styles.modalTitle, { color: isDark ? "#fff" : "#222" }]}>
-              Edit profile photo
-            </Text>
+            <View style={styles.previewHeader}>
+              <TouchableOpacity
+                accessibilityLabel="Cancel"
+                style={styles.previewCloseButton}
+                onPress={cancelProfilePic}
+                disabled={uploadingPic}
+              >
+                <Text style={{ color: textMuted, fontWeight: "600" }}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={[styles.modalTitle, { color: isDark ? "#fff" : "#222" }]}>
+                Edit profile photo
+              </Text>
+              <TouchableOpacity
+                accessibilityLabel="Rotate left"
+                style={styles.previewCloseButton}
+                onPress={() => setPicRotation((r) => (r + 270) % 360)}
+                disabled={uploadingPic}
+              >
+                <Text style={{ color: "#05a31dff", fontWeight: "600" }}>Rotate ←</Text>
+              </TouchableOpacity>
+            </View>
             <Text style={[styles.profilePhotoHint, { color: textMuted }]}>
-              Crop your photo, then rotate it until it looks right.
+              Rotate your photo until it looks right.
             </Text>
             {pendingPicUri && (
-              <View style={styles.profilePhotoPreview}>
-                <Image
-                  source={{ uri: pendingPicUri }}
+              <View style={styles.profilePhotoPreviewContainer}>
+                <View
                   style={[
-                    styles.profilePhotoImage,
-                    { transform: [{ rotate: `${picRotation}deg` }] },
+                    styles.profilePhotoPreview,
+                    {
+                      backgroundColor: isDark ? "#1a1a1a" : "#eee",
+                      borderColor: isDark ? "#333" : "#ddd",
+                    },
                   ]}
-                />
+                >
+                  <Image
+                    source={{ uri: pendingPicUri }}
+                    style={[
+                      styles.profilePhotoImage,
+                      { transform: [{ rotate: `${picRotation}deg` }] },
+                    ]}
+                  />
+                </View>
               </View>
             )}
             <View style={styles.profilePhotoRotateActions}>
@@ -1123,7 +1165,10 @@ export default function SettingScreen() {
                 accessibilityLabel="Rotate photo left"
                 style={[
                   styles.profilePhotoRotateButton,
-                  { borderColor: isDark ? "#444" : "#ddd" },
+                  {
+                    borderColor: isDark ? "#444" : "#ddd",
+                    backgroundColor: isDark ? "#1a1a1a" : "#f5f5f5",
+                  },
                 ]}
                 onPress={() => setPicRotation((rotation) => (rotation + 270) % 360)}
                 disabled={uploadingPic}
@@ -1137,7 +1182,10 @@ export default function SettingScreen() {
                 accessibilityLabel="Rotate photo right"
                 style={[
                   styles.profilePhotoRotateButton,
-                  { borderColor: isDark ? "#444" : "#ddd" },
+                  {
+                    borderColor: isDark ? "#444" : "#ddd",
+                    backgroundColor: isDark ? "#1a1a1a" : "#f5f5f5",
+                  },
                 ]}
                 onPress={() => setPicRotation((rotation) => (rotation + 90) % 360)}
                 disabled={uploadingPic}
@@ -1154,7 +1202,7 @@ export default function SettingScreen() {
                 onPress={cancelProfilePic}
                 disabled={uploadingPic}
               >
-                <Text style={{ color: textMuted }}>Cancel</Text>
+                <Text style={{ color: textMuted, fontWeight: "600" }}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalAction, styles.primaryBtn]}
@@ -1164,7 +1212,7 @@ export default function SettingScreen() {
                 {uploadingPic ? (
                   <View style={styles.uploadingPhotoContent}>
                     <ActivityIndicator size="small" color="#fff" />
-                    <Text style={{ color: "#fff", fontWeight: "600" }}>Uploading...</Text>
+                    <Text style={{ color: "#fff", fontWeight: "600" }}>Uploading…</Text>
                   </View>
                 ) : (
                   <Text style={{ color: "#fff", fontWeight: "600" }}>Upload photo</Text>
@@ -1469,48 +1517,78 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 20,
   },
-  modalCard: { borderRadius: 16, padding: 18 },
-  modalTitle: { fontSize: 18, fontWeight: "700", marginBottom: 12 },
+  modalCard: { borderRadius: 20, padding: 24 },
+  modalTitle: { fontSize: 20, fontWeight: "800", marginBottom: 12 },
   profilePhotoHint: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
     marginBottom: 16,
     textAlign: "center",
   },
+  profilePhotoPreviewContainer: {
+    alignItems: "center",
+    marginBottom: 18,
+  },
   profilePhotoPreview: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
+    width: 160,
+    height: 160,
+    borderRadius: 80,
     overflow: "hidden",
     alignSelf: "center",
     marginBottom: 14,
     backgroundColor: "#eee",
+    borderWidth: 1,
+    borderColor: "#ddd",
   },
   profilePhotoImage: {
     width: "100%",
     height: "100%",
-    borderRadius: 70,
+    borderRadius: 80,
   },
   profilePhotoRotateActions: {
     flexDirection: "row",
     justifyContent: "center",
-    gap: 10,
+    gap: 12,
     marginBottom: 10,
   },
   profilePhotoRotateButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 8,
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: "#f5f5f5",
   },
   uploadingPhotoContent: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+  },
+  previewHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 4,
+    marginBottom: 8,
+  },
+  previewCloseButton: {
+    padding: 6,
+  },
+  profilePickerWrapper: {
+    overflow: "hidden",
+    backgroundColor: "#eee",
+    borderWidth: 1,
+    borderColor: "#ddd",
+  },
+  profilePickerImage: {
+    width: "100%",
+    height: "100%",
+  },
+  profilePickerButton: {
+    alignItems: "center",
   },
   modalAction: {
     paddingVertical: 12,

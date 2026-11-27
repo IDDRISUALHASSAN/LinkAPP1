@@ -10,6 +10,7 @@ import {
 } from "@/services/presence";
 import { refreshUnreadChats } from "@/services/chatUnread";
 import {
+  ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
@@ -28,12 +29,17 @@ const formatPresence = (user, now) => {
 
 export default function Conversations() {
   const [conversations, setConversations] = useState([]);
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const initialLoadRef = React.useRef(true);
   const now = usePresenceClock();
   const router = useRouter();
   const swipeInProgressRef = useContext(TabSwipeContext);
 
-  // 🔹 Fetch conversations
+  // Fetch conversations for the initial tab load.
   const loadConversations = async () => {
+    const isInitialLoad = initialLoadRef.current;
+    if (isInitialLoad) setLoadingConversations(true);
+
     try {
       // read stored value and try to parse (handles both raw strings and JSON)
       const stored = await AsyncStorage.getItem("phoneNumber");
@@ -41,7 +47,7 @@ export default function Conversations() {
       if (stored) {
         try {
           phone = JSON.parse(stored);
-        } catch (e) {
+        } catch {
           phone = stored;
         }
       }
@@ -60,6 +66,11 @@ export default function Conversations() {
       }
     } catch (error) {
       console.log("Error loading conversations:", error);
+    } finally {
+      if (isInitialLoad) {
+        initialLoadRef.current = false;
+        setLoadingConversations(false);
+      }
     }
   };
 
@@ -139,66 +150,81 @@ export default function Conversations() {
 
   return (
     <View style={styles.container}>
-      <FlatList
-        data={conversations}
-        keyExtractor={(item) => item.phone}
-        renderItem={({ item }) => {
-          // Use profilePic from server or fallback avatar
-          const imageSource = item.profilePic
-            ? { uri: item.profilePic }
-            : { uri: defaultAvatar };
+      {loadingConversations ? (
+        <View
+          style={styles.loadingState}
+          accessibilityLabel="Loading chat history"
+          accessibilityRole="progressbar"
+        >
+          <ActivityIndicator size="large" color="#05a31dff" />
+        </View>
+      ) : (
+        <FlatList
+          data={conversations}
+          keyExtractor={(item) => item.phone}
+          renderItem={({ item }) => {
+            // Use profilePic from server or fallback avatar
+            const imageSource = item.profilePic
+              ? { uri: item.profilePic }
+              : { uri: defaultAvatar };
 
-          return (
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => {
-                if (swipeInProgressRef.current) return;
-                router.push({
-                  pathname: "/(drawer)/(tabs)/chat",
-                  params: {
-                    receiverId: item.phone,
-                    receiverName: item.name,
-                    profilePic: item.profilePic,
-                  },
-                });
-              }}
-            >
-              <Image source={imageSource} style={styles.avatar} />
+            return (
+              <TouchableOpacity
+                style={styles.row}
+                onPress={() => {
+                  if (swipeInProgressRef.current) return;
+                  router.push({
+                    pathname: "/(drawer)/(tabs)/chat",
+                    params: {
+                      receiverId: item.phone,
+                      receiverName: item.name,
+                      profilePic: item.profilePic,
+                    },
+                  });
+                }}
+              >
+                <Image source={imageSource} style={styles.avatar} />
 
-              <View style={{ flex: 1 }}>
-                <Text style={styles.name}>{item.name || item.phone}</Text>
-                <Text
-                  style={[
-                    styles.presence,
-                    item.online && styles.onlinePresence,
-                  ]}
-                >
-                  {formatPresence(item, now)}
-                </Text>
-                <Text style={styles.lastMessage} numberOfLines={1}>
-                  {item.lastMessage ||
-                    (item.lastMessageHasFile
-                      ? "📎 File attachment"
-                      : "No messages yet")}
-                </Text>
-              </View>
-
-              {/* 🔹 Show unread count if > 0 */}
-              {item.unreadCount > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{item.unreadCount}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.name}>{item.name || item.phone}</Text>
+                  <Text
+                    style={[
+                      styles.presence,
+                      item.online && styles.onlinePresence,
+                    ]}
+                  >
+                    {formatPresence(item, now)}
+                  </Text>
+                  <Text style={styles.lastMessage} numberOfLines={1}>
+                    {item.lastMessage ||
+                      (item.lastMessageHasFile
+                        ? "📎 File attachment"
+                        : "No messages yet")}
+                  </Text>
                 </View>
-              )}
-            </TouchableOpacity>
-          );
-        }}
-      />
+
+                {/* 🔹 Show unread count if > 0 */}
+                {item.unreadCount > 0 && (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{item.unreadCount}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          }}
+        />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#fff" },
+  loadingState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   row: {
     flexDirection: "row",
     padding: 14,

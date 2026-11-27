@@ -27,7 +27,7 @@ export default function UserProfileScreen() {
   const scaleAnim = useMemo(() => new Animated.Value(1), []);
   const fadeAnim = useMemo(() => new Animated.Value(0), []);
   const lastTap = useRef(null);
-  const API_URL = "https://linkapp2.onrender.com";
+  const API_URL = "https://linkapp2-dqi5q.fly.dev";
 
   
   // Fetch user info

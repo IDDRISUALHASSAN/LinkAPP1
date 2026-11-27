@@ -7,7 +7,14 @@ const Notifications =
   Platform.OS !== "web" ? require("expo-notifications") : null;
 
 const NOTIFICATION_CHANNEL = "default";
+const EXPO_PUSH_TOKEN_PATTERN = /^(Expo|Exponent)PushToken\[[^\]]+\]$/;
 let activeChatId = null;
+
+function isExpoPushToken(token) {
+  return (
+    typeof token === "string" && EXPO_PUSH_TOKEN_PATTERN.test(token.trim())
+  );
+}
 
 export function setActiveNotificationChat(chatId) {
   activeChatId = chatId ? String(chatId) : null;
@@ -66,11 +73,16 @@ export async function registerForPushNotificationsAsync() {
       Constants?.eas?.projectId ||
       Constants?.expoConfig?.eas?.projectId ||
       Constants?.expoConfig?.extra?.eas?.projectId;
-    console.log("[Push] projectId:", projectId ? "found" : "NOT FOUND");
+
     const { data: token } = await Notifications.getExpoPushTokenAsync(
       projectId ? { projectId } : undefined,
     );
-    console.log("[Push] Expo token generated:", token?.slice(0, 12) + "...");
+
+    if (!isExpoPushToken(token)) {
+      console.warn("Expo returned an invalid push token.");
+      return null;
+    }
+
     await AsyncStorage.setItem("pushToken", token);
     return token;
   } catch (error) {
@@ -80,58 +92,44 @@ export async function registerForPushNotificationsAsync() {
       error.message?.includes("Development build")
     ) {
       console.error(
-        "[Push] *** ANDROID EXPO GO LIMITATION *** Push tokens do not work in Expo Go on Android (SDK 53+). Build a development client with: eas build --profile development --platform android",
+        "[Push] Android push tokens require an EAS development build: npx eas-cli@latest build --profile development --platform android",
       );
     }
     return null;
   }
 }
 
+async function parseResponse(response) {
+  try {
+    return await response.json();
+  } catch {
+    return {};
+  }
+}
+
 export async function registerPushTokenWithBackend(
   token,
   apiUrl,
-  { phoneNumber, authToken } = {},
+  { authToken } = {},
 ) {
-  if (
-    !token ||
-    typeof token !== "string" ||
-    !/^(Expo|Exponent)PushToken\[[^\]]+\]$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      token,
-    )
-  ) {
-    console.warn(
-      "Push token registration skipped: token format is invalid.",
-      token ? `token="${token}"` : "token is null/undefined",
-    );
+  if (!isExpoPushToken(token)) {
+    console.warn("Push token registration skipped: token is invalid.");
     return false;
   }
-  if (!apiUrl || !phoneNumber) return false;
+  if (!apiUrl || !authToken) return false;
 
   try {
-    console.log("[Push] Registering token for phoneNumber:", phoneNumber);
     const response = await fetch(`${apiUrl}/save-token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ phoneNumber, expoPushToken: token }),
+      body: JSON.stringify({ expoPushToken: token }),
     });
 
-    console.log("[Push] /save-token response status:", response.status);
-
-    if (!response.ok) {
-      const body = await response.text();
-      console.warn(
-        "[Push] /save-token failed:",
-        response.status,
-        body.substring(0, 200),
-      );
-      return false;
-    }
-    const data = await response.json();
-    console.log("[Push] /save-token success:", data.message);
-    if (data.success !== true) {
+    const data = await parseResponse(response);
+    if (!response.ok || data.success !== true) {
       console.warn("Push token registration was not accepted by the server.");
       return false;
     }
@@ -142,37 +140,60 @@ export async function registerPushTokenWithBackend(
   }
 }
 
-export async function registerCurrentDeviceForPush(apiUrl, user = {}) {
-  if (!Notifications) return false;
+export async function unregisterPushTokenWithBackend(
+  token,
+  apiUrl,
+  { authToken } = {},
+) {
+  if (!isExpoPushToken(token) || !apiUrl || !authToken) return false;
 
-  const storedUserId = await AsyncStorage.getItem("userId");
-  const storedPhoneNumber = await AsyncStorage.getItem("phoneNumber");
+  try {
+    const response = await fetch(`${apiUrl}/remove-token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ expoPushToken: token }),
+    });
+
+    const data = await parseResponse(response);
+    if (!response.ok || (data.success !== undefined && data.success !== true)) {
+      console.warn("Push token removal was not accepted by the server.");
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.warn("Push token removal request failed:", error.message);
+    return false;
+  }
+}
+
+export async function registerCurrentDeviceForPush(apiUrl) {
+  if (!Notifications || !apiUrl) return false;
+
   const authToken =
     (await AsyncStorage.getItem("token")) ||
     (await AsyncStorage.getItem("userToken"));
-  const userId = user.userId || storedUserId;
-  const phoneNumber = user.phoneNumber || storedPhoneNumber;
-
-  console.log("[Push] registerCurrentDeviceForPush", {
-    hasUserId: !!userId,
-    hasPhoneNumber: !!phoneNumber,
-    hasAuthToken: !!authToken,
-    hasApiUrl: !!apiUrl,
-  });
-
-  if (!userId && !phoneNumber) {
-    console.log("[Push] No userId or phoneNumber — not registered yet");
-    return false;
-  }
+  if (!authToken) return false;
 
   const pushToken = await registerForPushNotificationsAsync();
-  if (!pushToken) {
-    console.warn("[Push] Could not obtain Expo push token — skipping registration");
-    return false;
-  }
-  return registerPushTokenWithBackend(pushToken, apiUrl, {
-    userId,
-    phoneNumber,
-    authToken,
-  });
+  if (!pushToken) return false;
+
+  return registerPushTokenWithBackend(pushToken, apiUrl, { authToken });
+}
+
+export async function unregisterCurrentDeviceForPush(apiUrl) {
+  if (!Notifications || !apiUrl) return false;
+
+  const [pushToken, authToken] = await Promise.all([
+    AsyncStorage.getItem("pushToken"),
+    AsyncStorage.getItem("token").then(
+      (token) => token || AsyncStorage.getItem("userToken"),
+    ),
+  ]);
+
+  if (!pushToken || !authToken) return false;
+
+  return unregisterPushTokenWithBackend(pushToken, apiUrl, { authToken });
 }

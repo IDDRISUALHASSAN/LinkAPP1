@@ -1,0 +1,1 @@
+﻿{ "cli": { "version": ">= 27.11.0" }, "build": { "production": { "android": { "buildType": "apk" } } }, "submit": { "production": {} } }

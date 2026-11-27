@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
+import { unregisterCurrentDeviceForPush } from "./notifications";
 
 const API_URL = Constants.expoConfig.extra.API_URL;
 const authStateListeners = new Set();
@@ -29,6 +30,12 @@ export function isAuthError(err) {
 }
 
 export async function clearAuth() {
+  try {
+    await unregisterCurrentDeviceForPush(API_URL);
+  } catch (error) {
+    console.warn("Push token removal during logout failed:", error.message);
+  }
+
   await AsyncStorage.multiRemove([
     "token",
     "userToken",
@@ -106,7 +113,9 @@ export function getThumbnailUrl(originalUrl) {
 }
 
 export async function uploadWithProgress(formData, onProgress, cancelRef) {
-  const token = await AsyncStorage.getItem("token");
+  const token =
+    (await AsyncStorage.getItem("token")) ||
+    (await AsyncStorage.getItem("userToken"));
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

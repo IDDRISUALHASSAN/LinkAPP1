@@ -45,6 +45,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { startConversation } from "@/services/startConversation";
 
+
+
+
 const API_URL = Constants.expoConfig.extra.API_URL;
 
 export default function Profile() {
@@ -229,7 +232,7 @@ export default function Profile() {
       mediaTypes: ["images"],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 1,
     });
 
     if (!result.canceled && result.assets?.[0]) {
@@ -245,16 +248,10 @@ export default function Profile() {
     try {
       const uploadUri = await prepareProfilePictureForUpload(uri, rotation);
       const data = await uploadProfilePicture(uploadUri);
-      console.log("[profile pic] Response:", JSON.stringify(data));
 
-      const newUrl = data.profilePic || data.imageUrl || data.settings?.profilePic;
-      if (newUrl) {
-        setProfileUser((prev) => ({ ...prev, profilePic: newUrl }));
-        uploaded = true;
-        Alert.alert("Success", "Profile picture updated!");
-      } else {
-        Alert.alert("Upload failed", data.message || "Server returned no picture URL.");
-      }
+      setProfileUser((prev) => ({ ...prev, profilePic: data.profilePic }));
+      uploaded = true;
+      Alert.alert("Success", "Profile picture updated!");
     } catch (_err) {
       console.error("Upload error:", _err);
       Alert.alert("Error", _err.message || "Upload failed");
