@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import * as ContactsAPI from "expo-contacts";
+import * as ContactsAPI from "expo-contacts/legacy";
 import { getLocales } from "expo-localization";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
@@ -39,15 +39,31 @@ export default function Contacts() {
 
       const countryCode = getLocales()[0]?.regionCode || "GH";
 
-      // ✅ Normalize phone numbers using shared utility
+      // Normalize to E.164, but also keep raw digits as a fallback so the
+      // backend can match users whose stored numbers were never normalized.
+      const seen = new Set();
       const phoneNumbers = data
-        .flatMap(
-          (c) =>
-            c.phoneNumbers?.map((p) => {
-              return normalizePhoneNumber(p.number, countryCode);
-            }) || [],
-        )
-        .filter(Boolean);
+        .flatMap((c) => {
+          const raw = (c.phoneNumbers || []).map((p) => p.number);
+          const normalized = raw.map((n) =>
+            normalizePhoneNumber(n, countryCode),
+          );
+          return [...normalized, ...raw];
+        })
+        .filter((num) => {
+          if (!num) return false;
+          const key = num.replace(/\D/g, "");
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+
+      if (phoneNumbers.length === 0) {
+        alert(
+          "None of your contacts' phone numbers could be read. They may be stored without numbers.",
+        );
+        return;
+      }
 
       //  Send to backend
       const response = await fetch(`${API_URL}/users`, {
@@ -71,6 +87,9 @@ export default function Contacts() {
       }
     } catch (error) {
       console.error("Error fetching contacts:", error);
+      alert(
+        `Could not load contacts: ${error.message || "unknown error"}`,
+      );
     } finally {
       setLoading(false);
     }

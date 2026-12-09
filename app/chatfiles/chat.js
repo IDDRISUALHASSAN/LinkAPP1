@@ -7,7 +7,7 @@ import * as FileSystem from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -37,6 +37,7 @@ import {
   Eye,
   Image as ImageIcon,
   FileText,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react-native";
@@ -61,12 +62,22 @@ import {
   getChatDraft,
   saveChatDraft,
 } from "../../services/chatDrafts";
+import {
+  getPendingChatMessages,
+  savePendingChatMessages,
+} from "../../services/chatOutbox";
 import { goBackOrFallback } from "@/utils/navigation";
 
 const { width, height } = Dimensions.get("window");
 const MESSAGE_REACTIONS = ["❤️", "😂", "😮", "😢", "🙏"];
+const MESSAGE_SEND_TIMEOUT_MS = 20000;
 
 const getLikeUserId = (like) => String(like?._id ?? like ?? "");
+const matchesPendingMessage = (pending, message) =>
+  (message?.localId && pending.localId === message.localId) ||
+  (String(pending.from) === String(message?.from) &&
+    pending.timestamp === message?.timestamp &&
+    pending.text === message?.text);
 
 const dedupeMessages = (items) => {
   const uniqueMessages = [];
@@ -95,14 +106,24 @@ const upsertMessage = (items, incoming) => {
 
   const uniqueMessages = dedupeMessages(items);
   const id = String(incoming._id);
-  const existingIndex = uniqueMessages.findIndex(
+  let existingIndex = uniqueMessages.findIndex(
     (item) => String(item?._id) === id,
   );
+  if (existingIndex < 0) {
+    existingIndex = uniqueMessages.findIndex(
+      (item) =>
+        item?.localId &&
+        String(item.from) === String(incoming.from) &&
+        item.timestamp === incoming.timestamp &&
+        item.text === incoming.text,
+    );
+  }
   if (existingIndex < 0) return [...uniqueMessages, incoming];
 
   uniqueMessages[existingIndex] = {
     ...uniqueMessages[existingIndex],
     ...incoming,
+    localStatus: undefined,
   };
   return uniqueMessages;
 };
@@ -558,6 +579,9 @@ export default function Chat() {
 
   const socketRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const pendingMessagesRef = useRef([]);
+  const messageSendTimeoutsRef = useRef(new Map());
+  const serverMessagesRef = useRef([]);
   const now = usePresenceClock();
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
@@ -588,6 +612,125 @@ export default function Chat() {
   const latestInputRef = useRef("");
   const draftSaveTimeoutRef = useRef(null);
   const insets = useSafeAreaInsets();
+
+  const markPendingMessageFailed = useCallback(async (localId) => {
+    const timeout = messageSendTimeoutsRef.current.get(localId);
+    if (timeout) clearTimeout(timeout);
+    messageSendTimeoutsRef.current.delete(localId);
+
+    const pending = pendingMessagesRef.current.map((message) =>
+      message.localId === localId
+        ? { ...message, localStatus: "failed" }
+        : message,
+    );
+    pendingMessagesRef.current = pending;
+    setMessages((current) =>
+      current.map((message) =>
+        message.localId === localId
+          ? { ...message, localStatus: "failed" }
+          : message,
+      ),
+    );
+    try {
+      await savePendingChatMessages(receiverId, pending);
+    } catch (error) {
+      console.error("Could not save failed chat message:", error);
+    }
+  }, [receiverId]);
+
+  const removePendingMessage = useCallback(async (localId) => {
+    const timeout = messageSendTimeoutsRef.current.get(localId);
+    if (timeout) clearTimeout(timeout);
+    messageSendTimeoutsRef.current.delete(localId);
+    const pending = pendingMessagesRef.current.filter(
+      (message) => message.localId !== localId,
+    );
+    pendingMessagesRef.current = pending;
+    try {
+      await savePendingChatMessages(receiverId, pending);
+    } catch (error) {
+      console.error("Could not update pending chat messages:", error);
+    }
+  }, [receiverId]);
+
+  const transmitPendingMessage = useCallback(async (message) => {
+    const socket = socketRef.current;
+    if (!socket?.connected) {
+      await markPendingMessageFailed(message.localId);
+      return;
+    }
+
+    const pending = pendingMessagesRef.current.map((current) =>
+      current.localId === message.localId
+        ? { ...current, localStatus: "sending" }
+        : current,
+    );
+    pendingMessagesRef.current = pending;
+    setMessages((current) =>
+      current.map((currentMessage) =>
+        currentMessage.localId === message.localId
+          ? { ...currentMessage, localStatus: "sending" }
+          : currentMessage,
+      ),
+    );
+
+    try {
+      await savePendingChatMessages(receiverId, pending);
+    } catch (error) {
+      console.error("Could not save outgoing chat message:", error);
+      await markPendingMessageFailed(message.localId);
+      return;
+    }
+
+    socket.emit("message", {
+      from: message.from,
+      to: message.to,
+      text: message.text,
+      timestamp: message.timestamp,
+    });
+    const timeout = setTimeout(() => {
+      void markPendingMessageFailed(message.localId);
+    }, MESSAGE_SEND_TIMEOUT_MS);
+    messageSendTimeoutsRef.current.set(message.localId, timeout);
+  }, [markPendingMessageFailed, receiverId]);
+
+  const retryMessage = useCallback((message) => {
+    if (message?.localStatus !== "failed") return;
+    void transmitPendingMessage(message);
+  }, [transmitPendingMessage]);
+
+  useEffect(() => {
+    if (!receiverId) return undefined;
+    let active = true;
+    const sendTimeouts = messageSendTimeoutsRef.current;
+    pendingMessagesRef.current = [];
+    serverMessagesRef.current = [];
+
+    getPendingChatMessages(receiverId)
+      .then((storedMessages) => {
+        if (!active) return;
+        const pending = storedMessages
+          .filter(
+            (message) =>
+              !serverMessagesRef.current.some((serverMessage) =>
+                matchesPendingMessage(message, serverMessage),
+              ),
+          )
+          .map((message) => ({ ...message, localStatus: "failed" }));
+        pendingMessagesRef.current = pending;
+        setMessages((current) => dedupeMessages([...current, ...pending]));
+        return savePendingChatMessages(receiverId, pending);
+      })
+      .catch((error) => {
+        if (active) console.error("Could not restore pending chat messages:", error);
+      });
+
+    return () => {
+      active = false;
+      sendTimeouts.forEach(clearTimeout);
+      sendTimeouts.clear();
+    };
+  }, [receiverId]);
 
   const guessMimeTypeFromName = (name) => {
     if (!name) return "application/octet-stream";
@@ -943,7 +1086,26 @@ export default function Chat() {
     newSocket.on("history", (history) => {
       finishHistoryLoad();
       setChatLoadError("");
-      setMessages(dedupeMessages(Array.isArray(history) ? history : []));
+      const historyMessages = Array.isArray(history) ? history : [];
+      serverMessagesRef.current = historyMessages;
+      const acknowledged = pendingMessagesRef.current.filter((pending) =>
+        historyMessages.some((message) =>
+          matchesPendingMessage(pending, message),
+        ),
+      );
+      acknowledged.forEach((message) => {
+        const timeout = messageSendTimeoutsRef.current.get(message.localId);
+        if (timeout) clearTimeout(timeout);
+        messageSendTimeoutsRef.current.delete(message.localId);
+      });
+      const pending = pendingMessagesRef.current.filter(
+        (message) => !acknowledged.includes(message),
+      );
+      pendingMessagesRef.current = pending;
+      setMessages(dedupeMessages([...historyMessages, ...pending]));
+      void savePendingChatMessages(receiverId, pending).catch((error) => {
+        console.error("Could not reconcile pending chat messages:", error);
+      });
       setTimeout(
         () => flatListRef.current?.scrollToEnd({ animated: false }),
         100,
@@ -959,7 +1121,24 @@ export default function Chat() {
     });
 
     newSocket.on("message", (msg) => {
-      setMessages((prev) => upsertMessage(prev, msg));
+      serverMessagesRef.current = upsertMessage(serverMessagesRef.current, msg);
+      const acknowledged = pendingMessagesRef.current.find((message) =>
+        matchesPendingMessage(message, msg),
+      );
+      if (acknowledged) void removePendingMessage(acknowledged.localId);
+      setMessages((prev) => {
+        const pendingIndex = prev.findIndex((message) =>
+          matchesPendingMessage(message, msg),
+        );
+        if (pendingIndex < 0) return upsertMessage(prev, msg);
+        const updated = [...prev];
+        updated[pendingIndex] = {
+          ...updated[pendingIndex],
+          ...msg,
+          localStatus: undefined,
+        };
+        return dedupeMessages(updated);
+      });
       if (String(msg?.from) === String(receiverId)) {
         apiRequest("/messages/mark-read", {
           method: "POST",
@@ -977,22 +1156,24 @@ export default function Chat() {
     });
 
     newSocket.on("messageSent", (msg) => {
-      setMessages((prev) =>
-        dedupeMessages(
-          prev.map((m) =>
-            m.timestamp === msg.timestamp && m.from === msg.from
-              ? {
-                  ...m,
-                  ...msg,
-                  status: msg.status || m.status || "sent",
-                  deliveredAt: msg.deliveredAt || m.deliveredAt || null,
-                  seenAt: msg.seenAt || m.seenAt || null,
-                  read: msg.read ?? m.read ?? false,
-                }
-              : m,
-          ),
-        ),
+      serverMessagesRef.current = upsertMessage(serverMessagesRef.current, msg);
+      const acknowledged = pendingMessagesRef.current.find((message) =>
+        matchesPendingMessage(message, msg),
       );
+      if (acknowledged) void removePendingMessage(acknowledged.localId);
+      setMessages((prev) => {
+        const pendingIndex = prev.findIndex((message) =>
+          matchesPendingMessage(message, msg),
+        );
+        if (pendingIndex < 0) return upsertMessage(prev, msg);
+        const updated = [...prev];
+        updated[pendingIndex] = {
+          ...updated[pendingIndex],
+          ...msg,
+          localStatus: undefined,
+        };
+        return dedupeMessages(updated);
+      });
     });
 
     newSocket.on("messageDelivered", ({ messageId, status, deliveredAt }) => {
@@ -1096,7 +1277,7 @@ export default function Chat() {
       appStateListener.remove();
       newSocket.disconnect();
     };
-  }, [API_URL, userId, receiverId, authenticatedUserId]);
+  }, [API_URL, userId, receiverId, authenticatedUserId, removePendingMessage]);
 
   const confirmDelete = (message) => {
     setMessageActions(null);
@@ -1132,21 +1313,37 @@ export default function Chat() {
     }
   };
 
-  const sendMessage = () => {
+  const sendMessage = async () => {
     if (!input.trim() || !socketRef.current?.connected || !userId) return;
     clearTimeout(typingTimeoutRef.current);
     socketRef.current.emit("stopTyping", { from: userId, to: receiverId });
     const msg = {
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       from: userId,
       to: receiverId,
       text: input.trim(),
       timestamp: new Date().toISOString(),
+      localStatus: "sending",
     };
-    socketRef.current.emit("message", msg);
     setMessages((prev) => upsertMessage(prev, msg));
+    const pending = [...pendingMessagesRef.current, msg];
+    pendingMessagesRef.current = pending;
+    try {
+      await savePendingChatMessages(receiverId, pending);
+    } catch (error) {
+      console.error("Could not save outgoing chat message:", error);
+      await markPendingMessageFailed(msg.localId);
+      Alert.alert(
+        "Message not saved",
+        "This message could not be stored on your device. Please try again.",
+      );
+      return;
+    }
+
     latestInputRef.current = "";
     setInput("");
     void clearChatDraft(receiverId);
+    await transmitPendingMessage(msg);
   };
 
   const handleInputChange = (text) => {
@@ -1259,6 +1456,22 @@ export default function Chat() {
 
   const getMessageStatus = (item, mine) => {
     if (!mine) return null;
+    if (item?.localStatus === "sending") {
+      return {
+        label: "Sending",
+        sending: true,
+        color: ChatTokens.muted,
+        backgroundColor: "rgba(120, 130, 140, 0.12)",
+      };
+    }
+    if (item?.localStatus === "failed") {
+      return {
+        label: "Failed · Retry",
+        failed: true,
+        color: "#d64545",
+        backgroundColor: "rgba(214, 69, 69, 0.12)",
+      };
+    }
     if (item?.read || item?.status === "seen" || item?.seenAt) {
       return {
         label: "Seen",
@@ -1336,7 +1549,22 @@ export default function Chat() {
                 },
               )}
             </Text>
-            {readState ? (
+            {readState?.failed ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Message failed to send. Retry"
+                onPress={() => retryMessage(item)}
+                style={[
+                  styles.messageStatusBadge,
+                  { backgroundColor: readState.backgroundColor },
+                ]}
+              >
+                <RotateCcw size={11} color={readState.color} strokeWidth={2.5} />
+                <Text style={[styles.messageStatusText, { color: readState.color }]}>
+                  {readState.label}
+                </Text>
+              </TouchableOpacity>
+            ) : readState ? (
               <View
                 accessibilityLabel={`Message ${readState.label.toLowerCase()}`}
                 style={[
@@ -1344,7 +1572,15 @@ export default function Chat() {
                   { backgroundColor: readState.backgroundColor },
                 ]}
               >
-                <readState.Icon size={11} color={readState.color} strokeWidth={2.5} />
+                {readState.sending ? (
+                  <ActivityIndicator size="small" color={readState.color} />
+                ) : (
+                  <readState.Icon
+                    size={11}
+                    color={readState.color}
+                    strokeWidth={2.5}
+                  />
+                )}
                 <Text style={[styles.messageStatusText, { color: readState.color }]}>
                   {readState.label}
                 </Text>

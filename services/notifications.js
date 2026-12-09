@@ -68,6 +68,16 @@ export async function registerForPushNotificationsAsync() {
   }
 
   try {
+    // Get the FCM device push token for Firebase Cloud Messaging
+    const deviceToken = await Notifications.getDevicePushTokenAsync();
+    if (deviceToken?.data) {
+      const fcmToken = deviceToken.data;
+      console.log("[Push] Got device push token (FCM):", fcmToken.substring(0, 20) + "...");
+      await AsyncStorage.setItem("fcmToken", fcmToken);
+      return fcmToken;
+    }
+
+    // Fallback to Expo push token if device token unavailable
     const projectId =
       Constants?.easConfig?.projectId ||
       Constants?.eas?.projectId ||
@@ -86,7 +96,7 @@ export async function registerForPushNotificationsAsync() {
     await AsyncStorage.setItem("pushToken", token);
     return token;
   } catch (error) {
-    console.error("[Push] Failed to get Expo push token:", error.message || error);
+    console.error("[Push] Failed to get push token:", error.message || error);
     if (
       error.message?.includes("Expo Go") ||
       error.message?.includes("Development build")
@@ -112,7 +122,7 @@ export async function registerPushTokenWithBackend(
   apiUrl,
   { authToken } = {},
 ) {
-  if (!isExpoPushToken(token)) {
+  if (!token || typeof token !== "string" || !token.trim()) {
     console.warn("Push token registration skipped: token is invalid.");
     return false;
   }
@@ -125,12 +135,12 @@ export async function registerPushTokenWithBackend(
         "Content-Type": "application/json",
         Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ expoPushToken: token }),
+      body: JSON.stringify({ fcmToken: token.trim() }),
     });
 
     const data = await parseResponse(response);
     if (!response.ok || data.success !== true) {
-      console.warn("Push token registration was not accepted by the server.");
+      console.warn("Push token registration was not accepted by the server:", data.message);
       return false;
     }
     return true;
@@ -145,7 +155,7 @@ export async function unregisterPushTokenWithBackend(
   apiUrl,
   { authToken } = {},
 ) {
-  if (!isExpoPushToken(token) || !apiUrl || !authToken) return false;
+  if (!token || typeof token !== "string" || !token.trim() || !apiUrl || !authToken) return false;
 
   try {
     const response = await fetch(`${apiUrl}/remove-token`, {
@@ -154,7 +164,7 @@ export async function unregisterPushTokenWithBackend(
         "Content-Type": "application/json",
         Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ expoPushToken: token }),
+      body: JSON.stringify({ fcmToken: token.trim() }),
     });
 
     const data = await parseResponse(response);
@@ -186,14 +196,13 @@ export async function registerCurrentDeviceForPush(apiUrl) {
 export async function unregisterCurrentDeviceForPush(apiUrl) {
   if (!Notifications || !apiUrl) return false;
 
-  const [pushToken, authToken] = await Promise.all([
-    AsyncStorage.getItem("pushToken"),
-    AsyncStorage.getItem("token").then(
-      (token) => token || AsyncStorage.getItem("userToken"),
-    ),
-  ]);
+  const authToken =
+    (await AsyncStorage.getItem("token")) ||
+    (await AsyncStorage.getItem("userToken"));
+  if (!authToken) return false;
 
-  if (!pushToken || !authToken) return false;
+  const fcmToken = await AsyncStorage.getItem("fcmToken");
+  if (!fcmToken) return false;
 
-  return unregisterPushTokenWithBackend(pushToken, apiUrl, { authToken });
+  return unregisterPushTokenWithBackend(fcmToken, apiUrl, { authToken });
 }
