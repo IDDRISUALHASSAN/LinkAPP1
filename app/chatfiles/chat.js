@@ -696,8 +696,14 @@ export default function Chat() {
 
   const retryMessage = useCallback((message) => {
     if (message?.localStatus !== "failed") return;
-    void transmitPendingMessage(message);
-  }, [transmitPendingMessage]);
+    if (message?.fileUri) {
+      // Retry file upload
+      void sendFile(message.fileUri, message.fileMeta || {}, message);
+    } else {
+      // Retry text message
+      void transmitPendingMessage(message);
+    }
+  }, [transmitPendingMessage, sendFile]);
 
   useEffect(() => {
     if (!receiverId) return undefined;
@@ -810,7 +816,7 @@ export default function Chat() {
     }
   };
 
-  const sendFile = async (fileUri, meta) => {
+  const sendFile = useCallback(async (fileUri, meta, existingMessage = null) => {
     let token;
     try {
       token = await AsyncStorage.getItem("token");
@@ -829,10 +835,58 @@ export default function Chat() {
       return;
     }
 
+    // Create or reuse a pending message for retry support
+    const localId =
+      existingMessage?.localId ||
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const name = meta.name || fileUri.split("/").pop();
+    const type = meta.type || guessMimeTypeFromName(name);
+
+    if (!existingMessage) {
+      const pendingMsg = {
+        localId,
+        from: userId,
+        to: receiverId,
+        text: `📎 ${name}`,
+        timestamp: new Date().toISOString(),
+        localStatus: "sending",
+        fileUri,
+        fileMeta: meta,
+      };
+      setMessages((prev) => upsertMessage(prev, pendingMsg));
+      const pending = [...pendingMessagesRef.current, pendingMsg];
+      pendingMessagesRef.current = pending;
+      try {
+        await savePendingChatMessages(receiverId, pending);
+      } catch (error) {
+        console.error("Could not save outgoing file message:", error);
+        await markPendingMessageFailed(localId);
+        Alert.alert(
+          "Message not saved",
+          "This file could not be stored on your device. Please try again.",
+        );
+        return;
+      }
+    } else {
+      // Mark as sending on retry
+      const pending = pendingMessagesRef.current.map((m) =>
+        m.localId === localId ? { ...m, localStatus: "sending" } : m,
+      );
+      pendingMessagesRef.current = pending;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.localId === localId ? { ...m, localStatus: "sending" } : m,
+        ),
+      );
+      try {
+        await savePendingChatMessages(receiverId, pending);
+      } catch (error) {
+        console.error("Could not save outgoing file message:", error);
+      }
+    }
+
     try {
       setUploading(true);
-      const name = meta.name || fileUri.split("/").pop();
-      const type = meta.type || guessMimeTypeFromName(name);
       const formData = new FormData();
       formData.append("from", userId);
       formData.append("to", receiverId);
@@ -882,7 +936,21 @@ export default function Chat() {
 
       if (data.success) {
         socketRef.current?.emit("message", data.message);
-        setMessages((prev) => upsertMessage(prev, data.message));
+        setMessages((prev) => {
+          const withoutPending = prev.filter(
+            (m) => m.localId !== localId,
+          );
+          return upsertMessage(withoutPending, data.message);
+        });
+        const pending = pendingMessagesRef.current.filter(
+          (m) => m.localId !== localId,
+        );
+        pendingMessagesRef.current = pending;
+        try {
+          await savePendingChatMessages(receiverId, pending);
+        } catch (error) {
+          console.error("Could not update pending messages:", error);
+        }
         setPreviewFile(null);
         setPreviewMeta(null);
       } else {
@@ -890,6 +958,7 @@ export default function Chat() {
       }
     } catch (err) {
       console.error("sendFile error:", err);
+      await markPendingMessageFailed(localId);
       if (isAuthError(err)) {
         await clearAuth();
         Alert.alert(
@@ -903,7 +972,7 @@ export default function Chat() {
     } finally {
       setUploading(false);
     }
-  };
+  }, [userId, receiverId, API_URL, router, markPendingMessageFailed, clearAuth, upsertMessage, savePendingChatMessages]);
 
   useEffect(() => {
     const loadUser = async () => {
