@@ -17,14 +17,18 @@ export async function uploadProfilePicture(imageUri) {
     throw new Error("Image required");
   }
 
-  const formData = new FormData();
+const formData = new FormData();
   if (Platform.OS === "web") {
     const imageResponse = await fetch(imageUri);
     if (!imageResponse.ok) {
       throw new Error("Could not read the selected image.");
     }
     const imageBlob = await imageResponse.blob();
-    formData.append("picture", imageBlob, "profile.jpg");
+    const imageFile =
+      imageBlob instanceof File
+        ? imageBlob
+        : new File([imageBlob], "profile.jpg", { type: "image/jpeg" });
+    formData.append("picture", imageFile);
   } else {
     formData.append("picture", {
       uri: imageUri,

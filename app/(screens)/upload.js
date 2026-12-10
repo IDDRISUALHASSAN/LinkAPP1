@@ -207,11 +207,15 @@ export default function Upload() {
           }
           browserVideoFile = await videoResponse.blob();
         }
-        formData.append(
-          "video",
-          browserVideoFile,
-          videoFileName || videoFile?.name || "upload.mp4",
-        );
+        // Convert Blob to File so FormData can attach a filename
+        if (browserVideoFile instanceof Blob && !(browserVideoFile instanceof File)) {
+          browserVideoFile = new File(
+            [browserVideoFile],
+            videoFileName || videoFile?.name || "upload.mp4",
+            { type: videoMimeType || "video/mp4" },
+          );
+        }
+        formData.append("video", browserVideoFile);
       } else {
         formData.append("video", {
           uri: localVideoUri,

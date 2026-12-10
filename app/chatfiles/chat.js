@@ -845,7 +845,13 @@ export default function Chat() {
           }
           browserFile = await fileResponse.blob();
         }
-        formData.append("file", browserFile, name);
+        // Convert Blob to File so FormData can attach a filename
+        if (browserFile instanceof Blob && !(browserFile instanceof File)) {
+          browserFile = new File([browserFile], name, { type });
+        } else if (browserFile instanceof Blob && !browserFile.name) {
+          browserFile = new File([browserFile], name, { type });
+        }
+        formData.append("file", browserFile);
       } else {
         formData.append("file", { uri: fileUri, name, type });
       }
