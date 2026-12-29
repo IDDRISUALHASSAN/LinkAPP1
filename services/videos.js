@@ -1,7 +1,7 @@
 import * as FileSystem from "expo-file-system";
 import { cacheDirectory } from "expo-file-system";
 import { Platform } from "react-native";
-import { apiRequest, uploadWithProgress } from "./api";
+import { apiRequest } from "./api";
 
 export function normalizeVideoId(value) {
   if (typeof value === "string" || typeof value === "number") {
@@ -290,4 +290,17 @@ export async function fetchUserProfile(userId) {
 
 export async function downloadMessageFile(messageId) {
   return apiRequest(`/messages/${encodeURIComponent(messageId)}/download`);
+}
+
+export async function getMessageVideoPreviewUrl(messageId) {
+  const normalizedId = normalizeVideoId(messageId);
+  if (!normalizedId) throw new Error("Invalid message ID");
+
+  const response = await apiRequest(
+    `/messages/${encodeURIComponent(normalizedId)}/preview`,
+  );
+  if (!response?.previewUrl) {
+    throw new Error("Could not prepare video preview.");
+  }
+  return response.previewUrl;
 }

@@ -23,6 +23,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
@@ -46,13 +47,24 @@ import ChatHeader from "../../components/chat/ChatHeader";
 import { ChatTokens } from "../../constants/theme";
 import { setActiveNotificationChat } from "../../services/notifications";
 import { refreshUnreadChats } from "../../services/chatUnread";
-import { apiRequest, clearAuth, isAuthError } from "../../services/api";
+import {
+  apiRequest,
+  clearAuth,
+  getAuthToken,
+  getUploadErrorMessage,
+  isAuthError,
+  parseUploadResponse,
+  uploadWithProgress,
+} from "../../services/api";
 import {
   getCloudinaryAttachmentUrl,
   getPlayableVideoUrl,
   isSignedCloudinaryUrl,
 } from "../../services/media";
-import { downloadMessageFile } from "../../services/videos";
+import {
+  downloadMessageFile,
+  getMessageVideoPreviewUrl,
+} from "../../services/videos";
 import {
   formatLastSeen,
   usePresenceClock,
@@ -67,17 +79,48 @@ import {
   savePendingChatMessages,
 } from "../../services/chatOutbox";
 import { goBackOrFallback } from "@/utils/navigation";
+import {
+  readStoredValue,
+  resolveChatIdentifier,
+} from "../../services/phoneUtils";
 
 const { width, height } = Dimensions.get("window");
 const MESSAGE_REACTIONS = ["❤️", "😂", "😮", "😢", "🙏"];
 const MESSAGE_SEND_TIMEOUT_MS = 20000;
 
+const isRecipientNotFoundError = (value) =>
+  /recipient|receip|receiver|user/i.test(String(value || "")) &&
+  /(not found|does not exist|doesn't exist|does not exit|doesn't exit|not exist|unknown|unavailable)/i.test(
+    String(value || ""),
+  );
+
 const getLikeUserId = (like) => String(like?._id ?? like ?? "");
-const matchesPendingMessage = (pending, message) =>
-  (message?.localId && pending.localId === message.localId) ||
-  (String(pending.from) === String(message?.from) &&
-    pending.timestamp === message?.timestamp &&
-    pending.text === message?.text);
+const matchesPendingMessage = (pending, message) => {
+  if (!pending || !message) return false;
+  if (message.clientId && pending.clientId === message.clientId) return true;
+  if (message.localId && pending.localId === message.localId) return true;
+
+  // Older deployments may acknowledge a saved message without clientId. Match
+  // only an outgoing pending item with the same recipient and text so the
+  // server copy replaces the optimistic bubble instead of adding a second one.
+  if (
+    String(pending.from) !== String(message.from) ||
+    String(pending.to) !== String(message.to) ||
+    pending.text !== message.text ||
+    pending.fileUri ||
+    message.fileUrl
+  ) {
+    return false;
+  }
+
+  const pendingTime = Date.parse(pending.timestamp || pending.createdAt || "");
+  const messageTime = Date.parse(message.timestamp || message.createdAt || "");
+  return (
+    !Number.isNaN(pendingTime) &&
+    !Number.isNaN(messageTime) &&
+    Math.abs(pendingTime - messageTime) <= 60_000
+  );
+};
 
 const dedupeMessages = (items) => {
   const uniqueMessages = [];
@@ -112,10 +155,14 @@ const upsertMessage = (items, incoming) => {
   if (existingIndex < 0) {
     existingIndex = uniqueMessages.findIndex(
       (item) =>
-        item?.localId &&
-        String(item.from) === String(incoming.from) &&
-        item.timestamp === incoming.timestamp &&
-        item.text === incoming.text,
+        (item?.clientId &&
+          incoming.clientId &&
+          item.clientId === incoming.clientId) ||
+        (item?.localId &&
+          String(item.from) === String(incoming.from) &&
+          item.text === incoming.text &&
+          (item.timestamp === incoming.timestamp ||
+            item.timestamp === incoming.createdAt)),
     );
   }
   if (existingIndex < 0) return [...uniqueMessages, incoming];
@@ -142,10 +189,20 @@ function AudioAttachmentPlayer({ uri }) {
   );
 }
 
-function VideoAttachmentPlayer({ uri, style }) {
+function VideoAttachmentPlayer({ uri, style, messageId }) {
   const playableUri = getPlayableVideoUrl(uri);
-  const player = useVideoPlayer(playableUri || undefined);
+  const sourceUri = messageId ? null : playableUri;
+  const player = useVideoPlayer(sourceUri ? { uri: sourceUri } : null);
   const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [hasSource, setHasSource] = useState(
+    () => !messageId && Boolean(playableUri),
+  );
+  const videoViewRef = useRef(null);
+  const isFullscreenRef = useRef(false);
+  const loadingRef = useRef(false);
+  const lastTapRef = useRef(0);
+  const lastFullscreenRequestRef = useRef(0);
 
   useEffect(() => {
     if (!player) return;
@@ -153,44 +210,165 @@ function VideoAttachmentPlayer({ uri, style }) {
     const subscription = player.addListener("statusChange", (payload) => {
       if (payload.status === "error") {
         setError(payload.error?.message || "Video could not be played.");
+        setLoading(false);
       } else if (payload.status === "readyToPlay") {
         setError(null);
+        setLoading(false);
+        setHasSource(true);
+      } else if (payload.status === "loading") {
+        setLoading(true);
       }
     });
 
     return () => subscription?.remove?.();
   }, [player]);
 
-  if (error) {
-    return (
-      <TouchableOpacity
-        style={[style, styles.videoAttachmentError]}
-        onPress={async () => {
-          if (!player || !playableUri) return;
-          setError(null);
-          try {
-            await player.replaceAsync(playableUri);
-            player.play();
-          } catch (retryError) {
-            setError(retryError?.message || "Video could not be played.");
-          }
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Retry video attachment"
-      >
-        <Text style={styles.videoAttachmentErrorText}>Tap to retry video</Text>
-      </TouchableOpacity>
-    );
-  }
+  useEffect(() => {
+    if (!player) return undefined;
+    const subscription = player.addListener("playToEnd", () => {
+      if (isFullscreenRef.current) {
+        videoViewRef.current
+          ?.exitFullscreen()
+          .catch((fullscreenError) => {
+            console.warn(
+              "Could not exit fullscreen after video playback:",
+              fullscreenError,
+            );
+          });
+      }
+    });
+
+    return () => subscription?.remove?.();
+  }, [player]);
+
+  const toggleFullscreen = async () => {
+    if (!videoViewRef.current) return;
+
+    try {
+      if (isFullscreenRef.current) {
+        await videoViewRef.current.exitFullscreen();
+      } else {
+        await videoViewRef.current.enterFullscreen();
+      }
+    } catch (fullscreenError) {
+      console.warn("Could not toggle video fullscreen:", fullscreenError);
+    }
+  };
+
+  const requestFullscreenToggle = () => {
+    const now = Date.now();
+    if (now - lastFullscreenRequestRef.current < 350) return;
+    if (!hasSource && !loadingRef.current) return;
+    lastFullscreenRequestRef.current = now;
+    void toggleFullscreen();
+  };
+
+  const loadAndPlay = async () => {
+    if (!player || loadingRef.current) return;
+
+    loadingRef.current = true;
+    setLoading(true);
+    setError(null);
+    try {
+      const source = error && messageId
+        ? await getMessageVideoPreviewUrl(messageId)
+        : playableUri;
+      if (!source) throw new Error("Video source is unavailable.");
+
+      if (Platform.OS === "web") {
+        const videoElement = videoViewRef.current?.nativeRef?.current;
+        if (!videoElement) {
+          throw new Error("Video player is not ready.");
+        }
+
+        videoElement.pause();
+        videoElement.setAttribute("src", source);
+        await videoElement.play();
+      } else {
+        await player.replaceAsync({ uri: source });
+        player.play();
+      }
+
+      setHasSource(true);
+    } catch (loadError) {
+      setError(loadError?.message || "Video could not be played.");
+      setLoading(false);
+    } finally {
+      loadingRef.current = false;
+    }
+  };
+
+  const handleTapToLoad = () => {
+    const now = Date.now();
+    const isDoubleTap = now - lastTapRef.current < 350;
+    lastTapRef.current = isDoubleTap ? 0 : now;
+
+    if (isDoubleTap) requestFullscreenToggle();
+    if (!hasSource || error) void loadAndPlay();
+  };
+
+  const handleFullscreenGesture = () => {
+    const now = Date.now();
+    const isDoubleTap = now - lastTapRef.current < 350;
+    lastTapRef.current = isDoubleTap ? 0 : now;
+    if (isDoubleTap) requestFullscreenToggle();
+  };
 
   return (
-    <VideoView
-      player={player}
-      style={style}
-      nativeControls
-      contentFit="contain"
-      playsInline
-    />
+    <View
+      style={[style, styles.videoAttachmentContainer]}
+      onTouchEnd={hasSource ? handleFullscreenGesture : undefined}
+      onDoubleClick={hasSource ? requestFullscreenToggle : undefined}
+    >
+      <VideoView
+        ref={videoViewRef}
+        player={player}
+        style={[
+          StyleSheet.absoluteFill,
+          Platform.OS === "web" && styles.webVideoContent,
+        ]}
+        onFullscreenEnter={() => {
+          isFullscreenRef.current = true;
+        }}
+        onFullscreenExit={() => {
+          isFullscreenRef.current = false;
+        }}
+        nativeControls
+        contentFit="contain"
+        playsInline
+      />
+      {loading && !error ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.videoAttachmentLoading]}
+        >
+          <ActivityIndicator color="#FFFFFF" />
+        </View>
+      ) : null}
+      {error ? (
+        <TouchableOpacity
+          style={[StyleSheet.absoluteFill, styles.videoAttachmentError]}
+          disabled={loading}
+          onPress={handleTapToLoad}
+          accessibilityRole="button"
+          accessibilityLabel="Retry video attachment"
+          accessibilityState={{ disabled: loading }}
+        >
+          <Text style={styles.videoAttachmentErrorText}>
+            {loading ? "Loading video..." : "Tap to retry video"}
+          </Text>
+        </TouchableOpacity>
+      ) : !hasSource ? (
+        <TouchableOpacity
+          style={[StyleSheet.absoluteFill, styles.videoAttachmentError]}
+          onPress={handleTapToLoad}
+          accessibilityRole="button"
+          accessibilityLabel="Load video"
+        >
+          <Text style={styles.videoAttachmentErrorText}>Tap to play video</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
   );
 }
 
@@ -457,33 +635,57 @@ const downloadMessageAttachment = async (item, uri, fileName) => {
   await downloadFile(uri, fileName);
 };
 
-const FileMessage = ({ item }) => {
-  const uri = item.fileUrl || item.videoUrl || item.imageUrl || item.audioUrl;
+const getMessageAttachmentUri = (item) =>
+  item?.videoUrl || item?.imageUrl || item?.audioUrl || item?.fileUrl;
+
+const FileMessage = ({ item, onPreviewImage }) => {
+  const { width: windowWidth } = useWindowDimensions();
+  const uri = getMessageAttachmentUri(item);
   if (!uri) return null;
 
   const fileName =
     item.fileName || uri.split("/").pop().split("?")[0] || "file";
   const fileSize = formatFileSize(item.fileSize);
 
-  if (isImage(fileName)) {
+  if (item.videoUrl || isVideo(fileName)) {
+    const previewWidth = Math.min(windowWidth * 0.7, 560);
+    const filePreviewStyle =
+      Platform.OS === "web"
+        ? { ...styles.filePreview, maxWidth: previewWidth, width: previewWidth }
+        : styles.filePreview;
+    const videoStyle =
+      Platform.OS === "web"
+        ? { ...styles.fileVideo, height: previewWidth * 0.75, width: previewWidth }
+        : styles.fileVideo;
+
     return (
-      <View style={styles.filePreview}>
-        <Image source={{ uri }} style={styles.fileImage} resizeMode="cover" />
-        <FileMeta name={fileName} size={fileSize} />
-        <DownloadButton uri={uri} fileName={fileName} />
-      </View>
-    );
-  }
-  if (isVideo(fileName)) {
-    return (
-      <View style={styles.filePreview}>
-        <VideoAttachmentPlayer uri={uri} style={styles.fileVideo} />
+      <View style={filePreviewStyle}>
+        <VideoAttachmentPlayer
+          uri={uri}
+          style={videoStyle}
+          messageId={item._id}
+        />
         <FileMeta name={fileName} size={fileSize} />
         <DownloadButton uri={uri} fileName={fileName} />
       </View>
     );
   }
 
+  if (isImage(fileName)) {
+    return (
+      <View style={styles.filePreview}>
+        <TouchableOpacity
+          onPress={() => onPreviewImage?.(uri)}
+          accessibilityRole="button"
+          accessibilityLabel={`Preview ${fileName}`}
+        >
+          <Image source={{ uri }} style={styles.fileImage} resizeMode="cover" />
+        </TouchableOpacity>
+        <FileMeta name={fileName} size={fileSize} />
+        <DownloadButton uri={uri} fileName={fileName} />
+      </View>
+    );
+  }
   if (isAudio(fileName)) {
     return (
       <View style={styles.filePreview}>
@@ -575,10 +777,15 @@ function DownloadButton({ uri, fileName }) {
 
 export default function Chat() {
   const { receiverId, receiverName, profilePic } = useLocalSearchParams();
+  const chatRecipientId = resolveChatIdentifier(receiverId);
   const API_URL = Constants.expoConfig.extra.API_URL;
 
   const socketRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const sendTextLockRef = useRef(false);
+  const fileSendLockRef = useRef(false);
+  const fileUploadCancelRef = useRef(null);
+  const retryingMessageIdsRef = useRef(new Set());
   const pendingMessagesRef = useRef([]);
   const messageSendTimeoutsRef = useRef(new Map());
   const serverMessagesRef = useRef([]);
@@ -591,9 +798,13 @@ export default function Chat() {
   const [authenticatedUserId, setAuthenticatedUserId] = useState(null);
   const [receiverOnline, setReceiverOnline] = useState(false);
   const [receiverLastSeen, setReceiverLastSeen] = useState(null);
+  const [serverRecipientId, setServerRecipientId] = useState(null);
+  const [recipientExists, setRecipientExists] = useState(null);
+  const [recipientStatusKey, setRecipientStatusKey] = useState(null);
   const [presenceLoaded, setPresenceLoaded] = useState(false);
   const [receiverTyping, setReceiverTyping] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [socketError, setSocketError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewMeta, setPreviewMeta] = useState(null);
@@ -612,6 +823,10 @@ export default function Chat() {
   const latestInputRef = useRef("");
   const draftSaveTimeoutRef = useRef(null);
   const insets = useSafeAreaInsets();
+  const recipientStatusReady = recipientStatusKey === chatRecipientId;
+  const activeRecipientExists = recipientStatusReady ? recipientExists : null;
+  const activeServerRecipientId = recipientStatusReady ? serverRecipientId : null;
+  const chatSendRecipientId = activeServerRecipientId || chatRecipientId;
 
   const markPendingMessageFailed = useCallback(async (localId) => {
     const timeout = messageSendTimeoutsRef.current.get(localId);
@@ -632,11 +847,11 @@ export default function Chat() {
       ),
     );
     try {
-      await savePendingChatMessages(receiverId, pending);
+      await savePendingChatMessages(chatRecipientId, pending);
     } catch (error) {
       console.error("Could not save failed chat message:", error);
     }
-  }, [receiverId]);
+  }, [chatRecipientId]);
 
   const removePendingMessage = useCallback(async (localId) => {
     const timeout = messageSendTimeoutsRef.current.get(localId);
@@ -647,11 +862,11 @@ export default function Chat() {
     );
     pendingMessagesRef.current = pending;
     try {
-      await savePendingChatMessages(receiverId, pending);
+      await savePendingChatMessages(chatRecipientId, pending);
     } catch (error) {
       console.error("Could not update pending chat messages:", error);
     }
-  }, [receiverId]);
+  }, [chatRecipientId]);
 
   const transmitPendingMessage = useCallback(async (message) => {
     const socket = socketRef.current;
@@ -675,7 +890,7 @@ export default function Chat() {
     );
 
     try {
-      await savePendingChatMessages(receiverId, pending);
+      await savePendingChatMessages(chatRecipientId, pending);
     } catch (error) {
       console.error("Could not save outgoing chat message:", error);
       await markPendingMessageFailed(message.localId);
@@ -683,36 +898,24 @@ export default function Chat() {
     }
 
     socket.emit("message", {
-      from: message.from,
+      clientId: message.clientId || message.localId,
       to: message.to,
       text: message.text,
-      timestamp: message.timestamp,
     });
     const timeout = setTimeout(() => {
       void markPendingMessageFailed(message.localId);
     }, MESSAGE_SEND_TIMEOUT_MS);
     messageSendTimeoutsRef.current.set(message.localId, timeout);
-  }, [markPendingMessageFailed, receiverId]);
-
-  const retryMessage = useCallback((message) => {
-    if (message?.localStatus !== "failed") return;
-    if (message?.fileUri) {
-      // Retry file upload
-      void sendFile(message.fileUri, message.fileMeta || {}, message);
-    } else {
-      // Retry text message
-      void transmitPendingMessage(message);
-    }
-  }, [transmitPendingMessage, sendFile]);
+  }, [markPendingMessageFailed, chatRecipientId]);
 
   useEffect(() => {
-    if (!receiverId) return undefined;
+    if (!chatRecipientId) return undefined;
     let active = true;
     const sendTimeouts = messageSendTimeoutsRef.current;
     pendingMessagesRef.current = [];
     serverMessagesRef.current = [];
 
-    getPendingChatMessages(receiverId)
+    getPendingChatMessages(chatRecipientId)
       .then((storedMessages) => {
         if (!active) return;
         const pending = storedMessages
@@ -725,7 +928,7 @@ export default function Chat() {
           .map((message) => ({ ...message, localStatus: "failed" }));
         pendingMessagesRef.current = pending;
         setMessages((current) => dedupeMessages([...current, ...pending]));
-        return savePendingChatMessages(receiverId, pending);
+        return savePendingChatMessages(chatRecipientId, pending);
       })
       .catch((error) => {
         if (active) console.error("Could not restore pending chat messages:", error);
@@ -736,7 +939,7 @@ export default function Chat() {
       sendTimeouts.forEach(clearTimeout);
       sendTimeouts.clear();
     };
-  }, [receiverId]);
+  }, [chatRecipientId]);
 
   const guessMimeTypeFromName = (name) => {
     if (!name) return "application/octet-stream";
@@ -764,13 +967,17 @@ export default function Chat() {
     return map[ext] || "application/octet-stream";
   };
 
-  const getLocalPath = async (uri) => {
+  const getLocalPath = async (uri, fileName) => {
     if (!uri.startsWith("content://")) return uri;
+    const sourceName = fileName || uri.split("/").pop()?.split("?")[0] || "file";
+    const extension = sourceName.includes(".")
+      ? sourceName.split(".").pop()
+      : "tmp";
     const tempFile = new FileSystem.File(
       FileSystem.Paths.cache,
-      `${Date.now()}.tmp`,
+      `${Date.now()}.${extension}`,
     );
-    await FileSystem.copyAsync({ from: uri, to: tempFile.uri });
+    await new FileSystem.File(uri).copy(tempFile);
     return tempFile.uri;
   };
 
@@ -782,13 +989,13 @@ export default function Chat() {
       });
       if (!result.canceled && result.assets?.length > 0) {
         const asset = result.assets[0];
-        const uri = await getLocalPath(asset.uri);
-        const name = asset.fileName || uri.split("/").pop();
+        const name = asset.fileName || asset.uri.split("/").pop() || "file";
+        const uri = await getLocalPath(asset.uri, name);
         const type =
           asset.mimeType ||
           (asset.type === "video" ? "video/mp4" : "image/jpeg");
         setPreviewFile(uri);
-        setPreviewMeta({ name, type, file: asset.file });
+        setPreviewMeta({ name, type, size: asset.fileSize, file: asset.file });
       }
     } catch (err) {
       console.error("pickImage error:", err);
@@ -804,11 +1011,11 @@ export default function Chat() {
       });
       const file = result.assets?.[0] || result;
       if (file && file.uri && file.type !== "cancel") {
-        const uri = await getLocalPath(file.uri);
-        const name = file.name || uri.split("/").pop();
+        const name = file.name || file.uri.split("/").pop() || "file";
+        const uri = await getLocalPath(file.uri, name);
         const type = file.mimeType || guessMimeTypeFromName(name);
         setPreviewFile(uri);
-        setPreviewMeta({ name, type, file: file.file });
+        setPreviewMeta({ name, type, size: file.size, file: file.file });
       }
     } catch (err) {
       console.error("pickDocument error:", err);
@@ -816,17 +1023,30 @@ export default function Chat() {
     }
   };
 
-  const sendFile = useCallback(async (fileUri, meta, existingMessage = null) => {
+  const sendFile = useCallback(async (fileUri, meta = {}, existingMessage = null) => {
+    const uploadRecipientId = activeServerRecipientId || chatRecipientId;
+    if (activeRecipientExists !== true || !uploadRecipientId) {
+      Alert.alert(
+        "Recipient unavailable",
+        "This chat recipient could not be found. Return to the chat list and try again.",
+      );
+      return;
+    }
+    if (fileSendLockRef.current) return;
+    fileSendLockRef.current = true;
+
     let token;
     try {
-      token = await AsyncStorage.getItem("token");
+      token = await getAuthToken();
     } catch (storageError) {
+      fileSendLockRef.current = false;
       console.error("Could not read auth session:", storageError);
       Alert.alert("Sign in required", "Please sign in before sending files.");
       return;
     }
 
     if (!token) {
+      fileSendLockRef.current = false;
       Alert.alert(
         "Sign in required",
         "Your session is missing or expired. Please sign in before sending files.",
@@ -839,25 +1059,31 @@ export default function Chat() {
     const localId =
       existingMessage?.localId ||
       `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const name = meta.name || fileUri.split("/").pop();
-    const type = meta.type || guessMimeTypeFromName(name);
+    const safeMeta = meta || {};
+    const name = safeMeta.name || fileUri.split("/").pop() || "file";
+    const type = safeMeta.type || guessMimeTypeFromName(name);
 
     if (!existingMessage) {
       const pendingMsg = {
         localId,
         from: userId,
-        to: receiverId,
+        to: uploadRecipientId,
         text: `📎 ${name}`,
         timestamp: new Date().toISOString(),
         localStatus: "sending",
+        clientId: localId,
         fileUri,
-        fileMeta: meta,
+        fileMeta: {
+          name,
+          type,
+          size: safeMeta.size,
+        },
       };
       setMessages((prev) => upsertMessage(prev, pendingMsg));
       const pending = [...pendingMessagesRef.current, pendingMsg];
       pendingMessagesRef.current = pending;
       try {
-        await savePendingChatMessages(receiverId, pending);
+        await savePendingChatMessages(chatRecipientId, pending);
       } catch (error) {
         console.error("Could not save outgoing file message:", error);
         await markPendingMessageFailed(localId);
@@ -865,6 +1091,7 @@ export default function Chat() {
           "Message not saved",
           "This file could not be stored on your device. Please try again.",
         );
+        fileSendLockRef.current = false;
         return;
       }
     } else {
@@ -879,7 +1106,7 @@ export default function Chat() {
         ),
       );
       try {
-        await savePendingChatMessages(receiverId, pending);
+        await savePendingChatMessages(chatRecipientId, pending);
       } catch (error) {
         console.error("Could not save outgoing file message:", error);
       }
@@ -888,10 +1115,11 @@ export default function Chat() {
     try {
       setUploading(true);
       const formData = new FormData();
-      formData.append("from", userId);
-      formData.append("to", receiverId);
+      formData.append("to", uploadRecipientId);
+      formData.append("text", `📎 ${name}`);
+      formData.append("clientId", localId);
       if (Platform.OS === "web") {
-        let browserFile = meta.file;
+        let browserFile = safeMeta.file;
         if (!browserFile) {
           const fileResponse = await fetch(fileUri);
           if (!fileResponse.ok) {
@@ -899,95 +1127,179 @@ export default function Chat() {
           }
           browserFile = await fileResponse.blob();
         }
-        // Convert Blob to File so FormData can attach a filename
-        if (browserFile instanceof Blob && !(browserFile instanceof File)) {
-          browserFile = new File([browserFile], name, { type });
-        } else if (browserFile instanceof Blob && !browserFile.name) {
+        // Convert Blob to File so FormData can attach a filename.
+        if (browserFile instanceof Blob && (!browserFile.name || browserFile.name !== name)) {
           browserFile = new File([browserFile], name, { type });
         }
-        formData.append("file", browserFile);
+        formData.append("file", browserFile, name);
       } else {
         formData.append("file", { uri: fileUri, name, type });
       }
 
-      const res = await fetch(`${API_URL}/messages/send-file`, {
-        method: "POST",
-        headers: {
-          Authorization: token ? `Bearer ${token}` : "",
-        },
-        body: formData,
-      });
+      const { data } =
+        Platform.OS === "web"
+          ? await (async () => {
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 60_000);
+              let res;
+              let text = "";
+              try {
+                res = await fetch(`${API_URL}/messages/send-file`, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: formData,
+                  signal: controller.signal,
+                });
+                text = await res.text();
+              } catch (error) {
+                if (error?.name === "AbortError") {
+                  const timeoutError = new Error(
+                    "Upload timed out. Please try again.",
+                  );
+                  timeoutError.code = "UPLOAD_TIMEOUT";
+                  throw timeoutError;
+                }
+                throw error;
+              } finally {
+                clearTimeout(timeoutId);
+              }
 
-      const text = await res.text();
-      let data = {};
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch {
-        data = { message: text };
-      }
+              const responseData = parseUploadResponse(text);
+              if (!res.ok) {
+                const requestError = new Error(
+                  getUploadErrorMessage(res.status, responseData),
+                );
+                requestError.status = res.status;
+                requestError.data = responseData;
+                throw requestError;
+              }
 
-      if (!res.ok) {
-        const requestError = new Error(
-          data.message || text || `Upload failed with HTTP ${res.status}`,
-        );
-        requestError.status = res.status;
-        throw requestError;
-      }
+              return { data: responseData };
+            })()
+          : await uploadWithProgress(
+              formData,
+              undefined,
+              fileUploadCancelRef,
+              "/messages/send-file",
+            );
 
-      if (data.success) {
-        socketRef.current?.emit("message", data.message);
-        setMessages((prev) => {
-          const withoutPending = prev.filter(
-            (m) => m.localId !== localId,
-          );
-          return upsertMessage(withoutPending, data.message);
-        });
-        const pending = pendingMessagesRef.current.filter(
-          (m) => m.localId !== localId,
-        );
-        pendingMessagesRef.current = pending;
-        try {
-          await savePendingChatMessages(receiverId, pending);
-        } catch (error) {
-          console.error("Could not update pending messages:", error);
-        }
-        setPreviewFile(null);
-        setPreviewMeta(null);
-      } else {
+      if (data?.success === false) {
         throw new Error(data.message || "Upload failed");
       }
+
+      const pending = pendingMessagesRef.current.filter(
+        (message) => message.localId !== localId,
+      );
+      pendingMessagesRef.current = pending;
+      setMessages((prev) => {
+        const withoutPending = prev.filter((message) => message.localId !== localId);
+        return data?.message ? upsertMessage(withoutPending, data.message) : withoutPending;
+      });
+      try {
+        await savePendingChatMessages(chatRecipientId, pending);
+      } catch (error) {
+        console.error("Could not update pending messages:", error);
+      }
+      setPreviewFile(null);
+      setPreviewMeta(null);
     } catch (err) {
       console.error("sendFile error:", err);
-      await markPendingMessageFailed(localId);
-      if (isAuthError(err)) {
+      const wasCancelled = err?.code === "UPLOAD_ABORTED";
+      if (wasCancelled) {
+        await removePendingMessage(localId);
+        setMessages((current) =>
+          current.filter((message) => message.localId !== localId),
+        );
+      } else {
+        await markPendingMessageFailed(localId);
+      }
+      const serverMessage =
+        err?.message || err?.data?.message || "Error uploading file";
+      if (__DEV__) {
+        console.warn("File upload recipient details:", {
+          recipient: uploadRecipientId,
+          originalRecipient: receiverId,
+          canonicalRecipient: chatRecipientId,
+          serverRecipient: activeServerRecipientId,
+          status: err?.status,
+          message: serverMessage,
+        });
+      }
+      if (err?.status === 401) {
         await clearAuth();
         Alert.alert(
           "Session expired",
           "Please sign in again before sending files.",
           [{ text: "Sign in", onPress: () => router.replace("/") }],
         );
+      } else if (err?.code === "UPLOAD_ABORTED") {
+        Alert.alert("Upload cancelled", "The file was not sent.");
+      } else if (isRecipientNotFoundError(serverMessage)) {
+        setChatLoadError("This chat recipient could not be found.");
+        Alert.alert(
+          "Recipient unavailable",
+          "This number is not registered for file messaging. Refresh the chat and try again.",
+        );
       } else {
-        Alert.alert("Upload failed", err.message || "Error uploading file");
+        Alert.alert("Upload failed", serverMessage);
       }
     } finally {
+      fileUploadCancelRef.current = null;
+      fileSendLockRef.current = false;
       setUploading(false);
     }
-  }, [userId, receiverId, API_URL, router, markPendingMessageFailed, clearAuth, upsertMessage, savePendingChatMessages]);
+  }, [
+    userId,
+    receiverId,
+    chatRecipientId,
+    activeServerRecipientId,
+    activeRecipientExists,
+    API_URL,
+    markPendingMessageFailed,
+    removePendingMessage,
+  ]);
+
+  const retryMessage = useCallback(async (message) => {
+    if (message?.localStatus !== "failed" || !message.localId) return;
+    if (retryingMessageIdsRef.current.has(message.localId)) return;
+
+    retryingMessageIdsRef.current.add(message.localId);
+    try {
+      if (message.fileUri) {
+        // Retry file upload with the original clientId for idempotency.
+        await sendFile(message.fileUri, message.fileMeta || {}, message);
+      } else {
+        // Retry text with the original clientId; the server returns the
+        // existing record if the first attempt was already persisted.
+        await transmitPendingMessage(message);
+      }
+    } finally {
+      retryingMessageIdsRef.current.delete(message.localId);
+    }
+  }, [transmitPendingMessage, sendFile]);
 
   useEffect(() => {
     const loadUser = async () => {
       const [[, storedPhone], [, storedUserId]] =
         await AsyncStorage.multiGet(["phoneNumber", "userId"]);
-      if (storedPhone) setUserId(storedPhone);
-      if (storedUserId) setAuthenticatedUserId(storedUserId);
+      const currentUserPhone = resolveChatIdentifier(readStoredValue(storedPhone));
+      if (currentUserPhone) setUserId(currentUserPhone);
+      if (storedUserId) setAuthenticatedUserId(readStoredValue(storedUserId));
     };
     loadUser();
   }, []);
 
   useEffect(() => {
-    if (!receiverId || !userId) return undefined;
+    if (!chatRecipientId || !userId) return undefined;
 
-    const receiverKey = String(receiverId);
+    const receiverKey = String(chatRecipientId);
+    const resetMessagesTimeout = setTimeout(() => {
+      pendingMessagesRef.current = [];
+      serverMessagesRef.current = [];
+      setMessages([]);
+    }, 0);
     let active = true;
     latestInputRef.current = "";
     const inputResetTimeout = setTimeout(() => {
@@ -1009,6 +1321,7 @@ export default function Chat() {
     return () => {
       active = false;
       clearTimeout(inputResetTimeout);
+      clearTimeout(resetMessagesTimeout);
       if (draftSaveTimeoutRef.current) {
         clearTimeout(draftSaveTimeoutRef.current);
       }
@@ -1016,17 +1329,17 @@ export default function Chat() {
         void saveChatDraft(receiverKey, latestInputRef.current);
       }
     };
-  }, [receiverId, userId]);
+  }, [chatRecipientId, userId]);
 
   useEffect(() => {
+    if (!draftLoadedRef.current || !chatRecipientId) return undefined;
     latestInputRef.current = input;
-    if (!draftLoadedRef.current || !receiverId) return undefined;
 
     if (draftSaveTimeoutRef.current) {
       clearTimeout(draftSaveTimeoutRef.current);
     }
     draftSaveTimeoutRef.current = setTimeout(() => {
-      void saveChatDraft(receiverId, input);
+      void saveChatDraft(chatRecipientId, input);
     }, 400);
 
     return () => {
@@ -1034,50 +1347,69 @@ export default function Chat() {
         clearTimeout(draftSaveTimeoutRef.current);
       }
     };
-  }, [input, receiverId]);
+  }, [input, chatRecipientId]);
 
   useEffect(() => {
     const appStateSubscription = AppState.addEventListener(
       "change",
       (nextState) => {
-        if (nextState !== "active" && draftLoadedRef.current && receiverId) {
-          void saveChatDraft(receiverId, latestInputRef.current);
+        if (nextState !== "active" && draftLoadedRef.current && chatRecipientId) {
+          void saveChatDraft(chatRecipientId, latestInputRef.current);
         }
       },
     );
 
     return () => appStateSubscription.remove();
-  }, [receiverId]);
+  }, [chatRecipientId]);
 
   useEffect(() => {
     let active = true;
-    if (!receiverId) return undefined;
+    if (!chatRecipientId) return undefined;
 
-    fetch(`${API_URL}/user-info/${encodeURIComponent(receiverId)}`)
+    fetch(`${API_URL}/user-info/${encodeURIComponent(chatRecipientId)}`)
       .then((response) => {
-        if (!response.ok) throw new Error(`Presence request failed (${response.status})`);
+        if (!response.ok) {
+          const error = new Error(`Presence request failed (${response.status})`);
+          error.status = response.status;
+          throw error;
+        }
         return response.json();
       })
       .then((data) => {
-        if (!active || !data.success) return;
+        if (!active) return;
+        setPresenceLoaded(true);
+        setRecipientStatusKey(chatRecipientId);
+        if (!data.success || !data.user) {
+          setRecipientExists(false);
+          setChatLoadError("This chat recipient could not be found.");
+          return;
+        }
+        setRecipientExists(true);
+        setServerRecipientId(
+          data.user.PhoneNumber || data.user.phoneNumber || chatRecipientId,
+        );
         setReceiverOnline(Boolean(data.user.online));
         setReceiverLastSeen(data.user.lastSeen || null);
-        setPresenceLoaded(true);
       })
       .catch((error) => {
         if (active) {
           console.warn("Could not load user presence:", error.message);
           setPresenceLoaded(true);
+          if (error.status === 404) {
+            setRecipientStatusKey(chatRecipientId);
+            setRecipientExists(false);
+            setChatLoadError("This chat recipient could not be found.");
+          }
         }
       });
 
     return () => {
       active = false;
     };
-  }, [API_URL, receiverId]);
+  }, [API_URL, chatRecipientId]);
 
   useEffect(() => {
-    if (!userId || !receiverId) return;
+    if (!userId || !chatRecipientId) return;
     let active = true;
     let historyTimeout = null;
 
@@ -1101,8 +1433,18 @@ export default function Chat() {
     };
 
     startHistoryLoad();
-    setActiveNotificationChat(receiverId);
-    const newSocket = io(`${API_URL}`, { transports: ["websocket"] });
+    setActiveNotificationChat(chatRecipientId);
+    const newSocket = io(`${API_URL}`, {
+      transports: ["websocket"],
+      auth: (callback) => {
+        getAuthToken()
+          .then((token) => callback({ token }))
+          .catch((error) => {
+            console.error("Could not read auth token for chat socket:", error);
+            callback({ token: null });
+          });
+      },
+    });
     socketRef.current = newSocket;
 
     const sendPresence = (isActive) => {
@@ -1114,9 +1456,9 @@ export default function Chat() {
         startHistoryLoad();
         newSocket.emit("viewChat", {
           phoneNumber: userId,
-          chatWith: receiverId,
+          chatWith: chatRecipientId,
         });
-        newSocket.emit("loadHistory", { from: userId, to: receiverId });
+        newSocket.emit("loadHistory", { from: userId, to: chatRecipientId });
       } else {
         newSocket.emit("leaveChat", { phoneNumber: userId });
       }
@@ -1124,13 +1466,24 @@ export default function Chat() {
 
     newSocket.on("connect", () => {
       setSocketConnected(true);
+      setSocketError("");
       newSocket.emit("login", userId);
       sendPresence(AppState.currentState === "active");
     });
     newSocket.on("disconnect", () => setSocketConnected(false));
+    newSocket.on("connect_error", (error) => {
+      if (!active) return;
+      console.error("Chat socket connection failed:", error.message);
+      setSocketConnected(false);
+      setSocketError(
+        error.message === "Unauthorized"
+          ? "Chat authentication failed. Sign in again to send messages."
+          : "Chat connection failed. Check your internet connection and retry.",
+      );
+    });
 
     const updatePresence = ({ phoneNumber, online, lastSeen }) => {
-      if (String(phoneNumber) !== String(receiverId)) return;
+      if (String(phoneNumber) !== String(chatRecipientId)) return;
       setReceiverOnline(Boolean(online));
       setReceiverLastSeen(lastSeen || null);
       setPresenceLoaded(true);
@@ -1138,24 +1491,24 @@ export default function Chat() {
 
     newSocket.on("presenceUpdate", updatePresence);
     newSocket.on("userOnline", (phoneNumber) => {
-      if (String(phoneNumber) === String(receiverId)) {
+      if (String(phoneNumber) === String(chatRecipientId)) {
         setReceiverOnline(true);
         setPresenceLoaded(true);
       }
     });
     newSocket.on("userOffline", (phoneNumber) => {
-      if (String(phoneNumber) === String(receiverId)) {
+      if (String(phoneNumber) === String(chatRecipientId)) {
         setReceiverOnline(false);
         setPresenceLoaded(true);
       }
     });
     newSocket.on("typing", ({ from, isTyping }) => {
-      if (String(from) === String(receiverId)) {
+      if (String(from) === String(chatRecipientId)) {
         setReceiverTyping(Boolean(isTyping));
       }
     });
     newSocket.on("stopTyping", ({ from }) => {
-      if (String(from) === String(receiverId)) setReceiverTyping(false);
+      if (String(from) === String(chatRecipientId)) setReceiverTyping(false);
     });
 
     newSocket.on("history", (history) => {
@@ -1178,7 +1531,7 @@ export default function Chat() {
       );
       pendingMessagesRef.current = pending;
       setMessages(dedupeMessages([...historyMessages, ...pending]));
-      void savePendingChatMessages(receiverId, pending).catch((error) => {
+      void savePendingChatMessages(chatRecipientId, pending).catch((error) => {
         console.error("Could not reconcile pending chat messages:", error);
       });
       setTimeout(
@@ -1187,7 +1540,7 @@ export default function Chat() {
       );
       apiRequest("/messages/mark-read", {
         method: "POST",
-        body: JSON.stringify({ from: receiverId, to: userId }),
+        body: JSON.stringify({ from: chatRecipientId, to: userId }),
       })
         .then(() => refreshUnreadChats())
         .catch((error) => {
@@ -1214,10 +1567,10 @@ export default function Chat() {
         };
         return dedupeMessages(updated);
       });
-      if (String(msg?.from) === String(receiverId)) {
+      if (String(msg?.from) === String(chatRecipientId)) {
         apiRequest("/messages/mark-read", {
           method: "POST",
-          body: JSON.stringify({ from: receiverId, to: userId }),
+          body: JSON.stringify({ from: chatRecipientId, to: userId }),
         })
           .then(() => refreshUnreadChats())
           .catch((error) => {
@@ -1251,21 +1604,76 @@ export default function Chat() {
       });
     });
 
-    newSocket.on("messageDelivered", ({ messageId, status, deliveredAt }) => {
-      if (!messageId) return;
-      setMessages((prev) =>
-        prev.map((m) =>
-          String(m._id) === String(messageId)
-            ? {
-                ...m,
-                status: status || "delivered",
-                deliveredAt: deliveredAt || m.deliveredAt || new Date().toISOString(),
-                read: Boolean(m.read),
-              }
-            : m,
-        ),
+    newSocket.on("messageError", (payload) => {
+      const safePayload = payload || {};
+      const clientId = safePayload.clientId;
+      const serverMessage =
+        [safePayload.message, safePayload.error, safePayload.data?.message].find(
+          (value) => typeof value === "string" && value.trim(),
+        )?.trim() || "";
+      if (!clientId) return;
+      const pending = pendingMessagesRef.current.find(
+        (item) => item.clientId === clientId || item.localId === clientId,
+      );
+      if (!pending) return;
+
+      const recipientMissing = isRecipientNotFoundError(serverMessage);
+      if (__DEV__) {
+        console.warn("Chat message rejected by server:", {
+          clientId,
+          recipient: chatRecipientId,
+          code: safePayload.code,
+          status: safePayload.status,
+          message: serverMessage,
+        });
+      }
+      void markPendingMessageFailed(pending.localId);
+      if (recipientMissing) {
+        setRecipientStatusKey(chatRecipientId);
+        setRecipientExists(false);
+        setChatLoadError("This chat recipient could not be found.");
+      }
+      Alert.alert(
+        recipientMissing ? "Recipient unavailable" : "Message not sent",
+        recipientMissing
+          ? "This number is no longer registered. Return to the chat list and refresh your contacts."
+          : serverMessage || "Please try again.",
       );
     });
+
+    newSocket.on(
+      "messageDelivered",
+      ({ messageId, clientId, status, deliveredAt } = {}) => {
+        if (!messageId && !clientId) return;
+        const deliveredAtValue = deliveredAt || new Date().toISOString();
+        const acknowledged = pendingMessagesRef.current.find(
+          (message) =>
+            (clientId && message.clientId === clientId) ||
+            (messageId && String(message._id) === String(messageId)),
+        );
+        if (acknowledged) {
+          const timeout = messageSendTimeoutsRef.current.get(acknowledged.localId);
+          if (timeout) clearTimeout(timeout);
+          messageSendTimeoutsRef.current.delete(acknowledged.localId);
+          void removePendingMessage(acknowledged.localId);
+        }
+        setMessages((prev) =>
+          prev.map((message) =>
+            (messageId && String(message._id) === String(messageId)) ||
+            (clientId && message.clientId === clientId)
+              ? {
+                  ...message,
+                  ...(messageId ? { _id: messageId } : {}),
+                  status: status || "delivered",
+                  deliveredAt: deliveredAtValue,
+                  localStatus: undefined,
+                  read: Boolean(message.read),
+                }
+              : message,
+          ),
+        );
+      },
+    );
 
     newSocket.on("messageRead", ({ messageIds, status, seenAt }) => {
       if (!Array.isArray(messageIds) || !messageIds.length) return;
@@ -1331,7 +1739,7 @@ export default function Chat() {
       const isActive = nextAppState === "active";
       sendPresence(isActive);
       if (isActive) {
-        setActiveNotificationChat(receiverId);
+        setActiveNotificationChat(chatRecipientId);
       } else {
         setActiveNotificationChat(null);
       }
@@ -1345,14 +1753,21 @@ export default function Chat() {
       active = false;
       if (historyTimeout) clearTimeout(historyTimeout);
       clearTimeout(typingTimeoutRef.current);
-      newSocket.emit("stopTyping", { from: userId, to: receiverId });
+      newSocket.emit("stopTyping", { from: userId, to: chatRecipientId });
       newSocket.emit("leaveChat", { phoneNumber: userId });
       setActiveNotificationChat(null);
       setSocketConnected(false);
       appStateListener.remove();
       newSocket.disconnect();
     };
-  }, [API_URL, userId, receiverId, authenticatedUserId, removePendingMessage]);
+  }, [
+    API_URL,
+    userId,
+    chatRecipientId,
+    authenticatedUserId,
+    markPendingMessageFailed,
+    removePendingMessage,
+  ]);
 
   const confirmDelete = (message) => {
     setMessageActions(null);
@@ -1363,7 +1778,7 @@ export default function Chat() {
       const msgId = deleteModal.message?._id;
       if (!msgId) return;
 
-      const token = await AsyncStorage.getItem("token");
+      const token = await getAuthToken();
       const res = await fetch(`${API_URL}/messages/${msgId}`, {
         method: "DELETE",
         headers: {
@@ -1389,14 +1804,27 @@ export default function Chat() {
   };
 
   const sendMessage = async () => {
-    if (!input.trim() || !socketRef.current?.connected || !userId) return;
+    const text = input.trim();
+    if (!text || sendTextLockRef.current) return;
+    if (activeRecipientExists !== true || !chatSendRecipientId) {
+      Alert.alert(
+        "Recipient unavailable",
+        "This number is no longer registered. Return to the chat list and refresh your conversations.",
+      );
+      return;
+    }
+    if (!socketRef.current?.connected || !userId) return;
+
+    sendTextLockRef.current = true;
     clearTimeout(typingTimeoutRef.current);
-    socketRef.current.emit("stopTyping", { from: userId, to: receiverId });
+    socketRef.current.emit("stopTyping", { from: userId, to: chatRecipientId });
+    const localId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const msg = {
-      localId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      localId,
+      clientId: localId,
       from: userId,
-      to: receiverId,
-      text: input.trim(),
+      to: chatSendRecipientId,
+      text,
       timestamp: new Date().toISOString(),
       localStatus: "sending",
     };
@@ -1404,10 +1832,11 @@ export default function Chat() {
     const pending = [...pendingMessagesRef.current, msg];
     pendingMessagesRef.current = pending;
     try {
-      await savePendingChatMessages(receiverId, pending);
+      await savePendingChatMessages(chatRecipientId, pending);
     } catch (error) {
       console.error("Could not save outgoing chat message:", error);
       await markPendingMessageFailed(msg.localId);
+      sendTextLockRef.current = false;
       Alert.alert(
         "Message not saved",
         "This message could not be stored on your device. Please try again.",
@@ -1417,8 +1846,12 @@ export default function Chat() {
 
     latestInputRef.current = "";
     setInput("");
-    void clearChatDraft(receiverId);
-    await transmitPendingMessage(msg);
+    void clearChatDraft(chatRecipientId);
+    try {
+      await transmitPendingMessage(msg);
+    } finally {
+      sendTextLockRef.current = false;
+    }
   };
 
   const handleInputChange = (text) => {
@@ -1429,19 +1862,19 @@ export default function Chat() {
     if (text.trim()) {
       socketRef.current.emit("typing", {
         from: userId,
-        to: receiverId,
+        to: chatRecipientId,
         isTyping: true,
       });
       clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = setTimeout(() => {
         socketRef.current?.emit("stopTyping", {
           from: userId,
-          to: receiverId,
+          to: chatRecipientId,
         });
       }, 1500);
     } else {
       clearTimeout(typingTimeoutRef.current);
-      socketRef.current.emit("stopTyping", { from: userId, to: receiverId });
+      socketRef.current.emit("stopTyping", { from: userId, to: chatRecipientId });
     }
   };
 
@@ -1516,17 +1949,9 @@ export default function Chat() {
   };
 
   const handleMessagePress = (item) => {
-    const uri = item.fileUrl || item.videoUrl || item.imageUrl || item.audioUrl;
-    const fileName = item.fileName || uri?.split("/").pop() || "";
-    if (item.text) {
-      copyToClipboard(item.text);
-    } else if (uri) {
-      if (isImage(fileName)) {
-        setImageModal({ visible: true, uri });
-      } else if (!isAudio(fileName) && !isVideo(fileName) && !isPdf(fileName)) {
-        downloadFile(uri, fileName);
-      }
-    }
+    const uri = getMessageAttachmentUri(item);
+    if (uri) return;
+    if (item.text) copyToClipboard(item.text);
   };
 
   const getMessageStatus = (item, mine) => {
@@ -1611,8 +2036,11 @@ export default function Chat() {
               {item.text}
             </Text>
           ) : null}
-          {item.fileUrl || item.videoUrl || item.imageUrl || item.audioUrl ? (
-            <FileMessage item={item} />
+          {getMessageAttachmentUri(item) ? (
+            <FileMessage
+              item={item}
+              onPreviewImage={(uri) => setImageModal({ visible: true, uri })}
+            />
           ) : null}
           <View style={styles.messageFooter}>
             <Text style={styles.timestamp}>
@@ -1824,9 +2252,12 @@ export default function Chat() {
           <View style={styles.previewHeader}>
             <Text style={styles.previewTitle}>Send file</Text>
             <TouchableOpacity
-              accessibilityLabel="Close file preview"
+              accessibilityLabel={uploading ? "Cancel file upload" : "Close file preview"}
               accessibilityRole="button"
               onPress={() => {
+                if (uploading) {
+                  fileUploadCancelRef.current?.abort();
+                }
                 setPreviewFile(null);
                 setPreviewMeta(null);
               }}
@@ -1898,19 +2329,21 @@ export default function Chat() {
           onOpenProfile={() => {
             router.push({
               pathname: "./user",
-              params: { phone: receiverId },
+              params: { phone: chatRecipientId },
             });
           }}
           profilePic={profilePic}
           receiverName={receiverName}
           status={
-            receiverTyping
-              ? "Typing..."
-              : receiverOnline
-                ? "Online"
-                : presenceLoaded
-                  ? `Last seen ${formatLastSeen(receiverLastSeen, now)}`
-                  : "Checking status..."
+            !chatRecipientId || activeRecipientExists !== true
+              ? "Recipient unavailable"
+              : receiverTyping
+                ? "Typing..."
+                : receiverOnline
+                  ? "Online"
+                  : presenceLoaded
+                    ? `Last seen ${formatLastSeen(receiverLastSeen, now)}`
+                    : "Checking status..."
           }
         />
 
@@ -1944,7 +2377,10 @@ export default function Chat() {
                 </>
               ) : (
                 <Text style={styles.emptyChatText}>
-                  {chatLoadError || "No messages yet. Start the conversation."}
+                  {chatLoadError ||
+                    (!chatRecipientId || activeRecipientExists !== true
+                      ? "This chat recipient could not be found."
+                      : "No messages yet. Start the conversation.")}
                 </Text>
               )}
             </View>
@@ -1970,7 +2406,13 @@ export default function Chat() {
 
         <ChatComposer
           attachmentMenuVisible={attachmentMenuVisible}
-          disabled={!socketConnected || !userId}
+          attachmentsDisabled={!chatRecipientId || activeRecipientExists !== true}
+          disabled={
+            !socketConnected ||
+            !userId ||
+            !chatRecipientId ||
+            activeRecipientExists !== true
+          }
           insetsBottom={insets.bottom}
           onChangeText={handleInputChange}
           onPickDocument={() => {
@@ -1987,6 +2429,11 @@ export default function Chat() {
           }
           value={input}
         />
+        {socketError ? (
+          <Text accessibilityRole="alert" style={styles.socketError}>
+            {socketError}
+          </Text>
+        ) : null}
       </KeyboardAvoidingView>
     </>
   );
@@ -2007,6 +2454,14 @@ const styles = StyleSheet.create({
     color: ChatTokens.muted,
     fontSize: 13,
     marginLeft: 8,
+  },
+  socketError: {
+    backgroundColor: ChatTokens.surface,
+    color: "#B42318",
+    fontSize: 13,
+    paddingHorizontal: ChatTokens.pageHorizontal,
+    paddingVertical: 8,
+    textAlign: "center",
   },
   emptyChatState: {
     alignItems: "center",
@@ -2230,6 +2685,20 @@ const styles = StyleSheet.create({
     borderRadius: ChatTokens.radiusAttachment,
     height: 200,
     width: 260,
+  },
+  videoAttachmentContainer: {
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    position: "relative",
+  },
+  webVideoContent: {
+    objectPosition: "center center",
+  },
+  videoAttachmentLoading: {
+    alignItems: "center",
+    backgroundColor: "rgba(16, 20, 18, 0.65)",
+    justifyContent: "center",
   },
   videoAttachmentError: {
     alignItems: "center",

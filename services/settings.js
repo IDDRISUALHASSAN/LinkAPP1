@@ -1,4 +1,11 @@
-﻿import { API_URL, apiRequest, getAuthHeaders } from "./api";
+import {
+  API_URL,
+  apiRequest,
+  getAuthHeaders,
+  getUploadErrorMessage,
+  parseUploadResponse,
+  uploadWithProgress,
+} from "./api";
 import { Platform } from "react-native";
 
 export async function getSettings() {
@@ -17,7 +24,7 @@ export async function uploadProfilePicture(imageUri) {
     throw new Error("Image required");
   }
 
-const formData = new FormData();
+  const formData = new FormData();
   if (Platform.OS === "web") {
     const imageResponse = await fetch(imageUri);
     if (!imageResponse.ok) {
@@ -37,46 +44,64 @@ const formData = new FormData();
     });
   }
 
-  const headers = await getAuthHeaders();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60_000);
-  let res;
-  try {
-    res = await fetch(`${API_URL}/me/profile-picture`, {
-      method: "POST",
-      headers,
-      body: formData,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (error.name === "AbortError") {
-      throw new Error("Photo upload timed out. Please try again.");
-    }
-    throw new Error("Could not upload your photo. Check your connection and try again.");
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  const text = await res.text();
   let data;
-  try {
-    const parsed = JSON.parse(text);
-    data = parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    data = { message: text || "Invalid response" };
-  }
-  if (!res.ok) {
-    const err = new Error(data.message || `Upload failed (${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
-  if (data.success === false) {
-    throw new Error(data.message || "The server could not save your profile photo.");
+  if (Platform.OS === "web") {
+    const headers = await getAuthHeaders();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60_000);
+    let res;
+    try {
+      res = await fetch(`${API_URL}/me/profile-picture`, {
+        method: "POST",
+        headers,
+        body: formData,
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      data = parseUploadResponse(text);
+      if (!res.ok) {
+        const error = new Error(getUploadErrorMessage(res.status, data));
+        error.status = res.status;
+        error.data = data;
+        throw error;
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        const timeoutError = new Error(
+          "Photo upload timed out. Please try again.",
+        );
+        timeoutError.code = "UPLOAD_TIMEOUT";
+        throw timeoutError;
+      }
+      if (error?.status) throw error;
+      throw new Error(
+        "Could not upload your photo. Check your connection and try again.",
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  } else {
+    const result = await uploadWithProgress(
+      formData,
+      undefined,
+      undefined,
+      "/me/profile-picture",
+    );
+    data = result.data || {};
   }
 
-  const profilePic = data.profilePic || data.imageUrl || data.settings?.profilePic;
+  if (data.success === false) {
+    throw new Error(
+      data.message || "The server could not save your profile photo.",
+    );
+  }
+
+  const profilePic =
+    data.profilePic || data.imageUrl || data.settings?.profilePic;
   if (typeof profilePic !== "string" || !profilePic.trim()) {
-    throw new Error(data.message || "The server did not return the saved profile photo.");
+    throw new Error(
+      data.message || "The server did not return the saved profile photo.",
+    );
   }
 
   return {
@@ -89,11 +114,15 @@ const formData = new FormData();
 }
 
 export async function blockUser(userId) {
-  return apiRequest(`/users/${encodeURIComponent(userId)}/block`, { method: "POST" });
+  return apiRequest(`/users/${encodeURIComponent(userId)}/block`, {
+    method: "POST",
+  });
 }
 
 export async function unblockUser(userId) {
-  return apiRequest(`/users/${encodeURIComponent(userId)}/block`, { method: "DELETE" });
+  return apiRequest(`/users/${encodeURIComponent(userId)}/block`, {
+    method: "DELETE",
+  });
 }
 
 export async function getBlockedUsers() {

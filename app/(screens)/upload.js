@@ -8,7 +8,7 @@ import {
     Music,
     Play,
 } from "lucide-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
     Alert,
     KeyboardAvoidingView,
@@ -25,7 +25,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import MusicPicker from "@/components/MusicPicker";
 import TrimBar from "@/components/TrimBar";
-import { uploadWithProgress, isAuthError, clearAuth } from "@/services/api";
+import {
+  clearAuth,
+  getUploadErrorMessage,
+  uploadWithProgress,
+} from "@/services/api";
 import { goBackOrFallback } from "@/utils/navigation";
 
 const STEPS = {
@@ -36,6 +40,15 @@ const STEPS = {
 };
 
 const MAX_CAPTION_LENGTH = 300;
+const VIDEO_UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+
+const getVideoNameFromUri = (uri) => {
+  const name = uri?.split("/").pop()?.split("?")[0];
+  return name || "upload.mp4";
+};
+
+const getVideoMimeType = (name) =>
+  /\.mov$/i.test(name || "") ? "video/quicktime" : "video/mp4";
 
 export default function Upload() {
   const router = useRouter();
@@ -69,6 +82,13 @@ export default function Upload() {
   const cancelRef = useRef(null);
   const captionInputRef = useRef(null);
 
+  useEffect(() => {
+    return () => {
+      cancelRef.current?.abort();
+      cancelRef.current = null;
+    };
+  }, []);
+
   const handleBack = () => {
     if (uploading) {
       Alert.alert("Cancel upload?", "Your video will not be uploaded.", [
@@ -84,6 +104,8 @@ export default function Upload() {
       setVideoUri(null);
       setLocalVideoUri(null);
       setVideoFile(null);
+      setVideoFileName(null);
+      setVideoMimeType(null);
     } else if (step === STEPS.CAPTION) {
       setStep(STEPS.TRIM);
     } else {
@@ -113,11 +135,15 @@ export default function Upload() {
     if (!result.canceled && result.assets?.[0]) {
       const asset = result.assets[0];
       const uri = await getLocalPath(asset.uri);
+      const name =
+        asset.fileName || asset.file?.name || getVideoNameFromUri(uri);
       setVideoUri(uri);
       setLocalVideoUri(uri);
       setVideoFile(asset.file || null);
-      setVideoFileName(asset.fileName || asset.file?.name || null);
-      setVideoMimeType(asset.mimeType || asset.file?.type || null);
+      setVideoFileName(name);
+      setVideoMimeType(
+        asset.mimeType || asset.file?.type || getVideoMimeType(name),
+      );
       setStep(STEPS.TRIM);
       setStartSec(0);
       setEndSec(0);
@@ -140,9 +166,15 @@ export default function Upload() {
       if (!result.canceled && result.assets?.[0]) {
         const asset = result.assets[0];
         const uri = await getLocalPath(asset.uri);
+        const name =
+          asset.fileName || asset.file?.name || getVideoNameFromUri(uri);
         setVideoUri(uri);
         setLocalVideoUri(uri);
         setVideoFile(asset.file || null);
+        setVideoFileName(name);
+        setVideoMimeType(
+          asset.mimeType || asset.file?.type || getVideoMimeType(name),
+        );
         setStep(STEPS.TRIM);
         setStartSec(0);
         setEndSec(0);
@@ -219,8 +251,10 @@ export default function Upload() {
       } else {
         formData.append("video", {
           uri: localVideoUri,
-          name: videoFileName || "upload.mp4",
-          type: videoMimeType || "video/mp4",
+          name: videoFileName || getVideoNameFromUri(localVideoUri),
+          type:
+            videoMimeType ||
+            getVideoMimeType(videoFileName || getVideoNameFromUri(localVideoUri)),
         });
       }
       formData.append("caption", caption || "");
@@ -237,9 +271,11 @@ export default function Upload() {
           setUploadProgress(progress);
         },
         cancelRef,
+        "/videos",
+        VIDEO_UPLOAD_TIMEOUT_MS,
       );
 
-      if (data.success !== false) {
+      if (data?.success === true) {
         Alert.alert("Success", "Video uploaded!", [
           {
             text: "OK",
@@ -252,14 +288,20 @@ export default function Upload() {
         throw new Error(data.message || "Upload failed");
       }
     } catch (error) {
-      if (isAuthError(error)) {
+      if (error?.status === 401) {
         handleAuthError();
         return;
       }
-      if (error.message && error.message.includes("aborted")) {
+      if (error?.code === "UPLOAD_ABORTED") {
         setUploadError("Upload cancelled");
+      } else if (error?.code === "UPLOAD_TIMEOUT") {
+        setUploadError("Upload timed out. Please try again.");
       } else {
-        setUploadError(error.message || "Upload failed. Please try again.");
+        setUploadError(
+          error?.status
+            ? getUploadErrorMessage(error.status, error.data)
+            : error?.message || "Upload failed. Please try again.",
+        );
       }
     } finally {
       setUploading(false);

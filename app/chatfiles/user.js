@@ -9,6 +9,7 @@ import {
   TouchableWithoutFeedback,
   Dimensions,
 } from "react-native";
+import Constants from "expo-constants";
 import { useLocalSearchParams } from "expo-router";
 import {
   formatLastSeen,
@@ -16,26 +17,31 @@ import {
 } from "../../services/presence";
 
 const { width, height } = Dimensions.get("window");
+const API_URL = Constants.expoConfig?.extra?.API_URL || "";
 
 export default function UserProfileScreen() {
   const { phone } = useLocalSearchParams();
+  const phoneValue = Array.isArray(phone) ? phone[0] : phone;
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(API_URL && phoneValue));
   const [isFullView, setIsFullView] = useState(false);
   const [presence, setPresence] = useState({ online: false, lastSeen: null });
   const now = usePresenceClock();
   const scaleAnim = useMemo(() => new Animated.Value(1), []);
   const fadeAnim = useMemo(() => new Animated.Value(0), []);
   const lastTap = useRef(null);
-  const API_URL = "https://linkapp2-dqi5q.fly.dev";
 
-  
-  // Fetch user info
+  // Fetch user info using the same backend and encoded phone path as chat.
   useEffect(() => {
-    fetch(`${API_URL}/user-info/${phone}`)
-      .then((res) => res.json())
+    if (!API_URL || !phoneValue) return undefined;
+
+    fetch(`${API_URL}/user-info/${encodeURIComponent(phoneValue)}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`User lookup failed (${res.status})`);
+        return res.json();
+      })
       .then((data) => {
-        if (data.success) {
+        if (data.success && data.user) {
           setUser(data.user);
           setPresence({
             online: Boolean(data.user.online),
@@ -45,7 +51,9 @@ export default function UserProfileScreen() {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [phone]);
+
+    return undefined;
+  }, [phoneValue]);
 
   const handleTap = () => {
     // single tap pulse animation

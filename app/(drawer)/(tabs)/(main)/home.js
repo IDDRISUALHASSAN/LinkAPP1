@@ -97,7 +97,14 @@ export default function Conversations() {
           }
           if (!phone || cancelled) return;
 
-          presenceSocket = io(API_URL, { transports: ["websocket"] });
+          presenceSocket = io(API_URL, {
+            transports: ["websocket"],
+            auth: (callback) => {
+              AsyncStorage.getItem("token")
+                .then((token) => callback({ token }))
+                .catch(() => callback({ token: null }));
+            },
+          });
           presenceSocket.on("connect", () => {
             presenceSocket.emit("login", phone);
           });

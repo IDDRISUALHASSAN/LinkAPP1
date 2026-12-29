@@ -1,5 +1,6 @@
 import { io } from "socket.io-client";
 import Constants from "expo-constants";
+import { getAuthToken } from "./api";
 
 const API_URL = Constants.expoConfig.extra.API_URL;
 
@@ -22,7 +23,17 @@ export function initSocket(phoneNumber) {
   }
 
   currentPhoneNumber = normalizedPhoneNumber;
-  const activeSocket = io(API_URL, { transports: ["websocket"] });
+  const activeSocket = io(API_URL, {
+    transports: ["websocket"],
+    auth: (callback) => {
+      getAuthToken()
+        .then((token) => callback({ token }))
+        .catch((error) => {
+          console.error("Could not read auth token for socket:", error);
+          callback({ token: null });
+        });
+    },
+  });
   socket = activeSocket;
 
   activeSocket.on("connect", () => {

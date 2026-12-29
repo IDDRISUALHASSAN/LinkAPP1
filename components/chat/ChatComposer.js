@@ -18,6 +18,7 @@ export default function ChatComposer({
   onPickDocument,
   insetsBottom = 0,
   disabled = false,
+  attachmentsDisabled = false,
 }) {
   const sendDisabled = disabled || !value.trim();
 
@@ -27,8 +28,13 @@ export default function ChatComposer({
         <View style={styles.attachmentMenu}>
           <Pressable
             accessibilityRole="button"
+            disabled={attachmentsDisabled}
             onPress={onPickImage}
-            style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.menuItem,
+              attachmentsDisabled && styles.disabledMenuItem,
+              pressed && styles.pressed,
+            ]}
           >
             <View style={styles.menuIcon}>
               <ImageIcon color={ChatTokens.primary} size={19} strokeWidth={2} />
@@ -37,8 +43,13 @@ export default function ChatComposer({
           </Pressable>
           <Pressable
             accessibilityRole="button"
+            disabled={attachmentsDisabled}
             onPress={onPickDocument}
-            style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.menuItem,
+              attachmentsDisabled && styles.disabledMenuItem,
+              pressed && styles.pressed,
+            ]}
           >
             <View style={styles.menuIcon}>
               <FileText color={ChatTokens.primary} size={19} strokeWidth={2} />
@@ -58,8 +69,14 @@ export default function ChatComposer({
             attachmentMenuVisible ? "Close attachments" : "Choose an attachment"
           }
           accessibilityRole="button"
+          accessibilityState={{ disabled: attachmentsDisabled }}
+          disabled={attachmentsDisabled}
           onPress={onToggleAttachments}
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.iconButton,
+            attachmentsDisabled && styles.disabledIconButton,
+            pressed && styles.pressed,
+          ]}
         >
           <Paperclip color={ChatTokens.muted} size={21} strokeWidth={2} />
         </Pressable>
@@ -179,5 +196,11 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.6,
+  },
+  disabledIconButton: {
+    opacity: 0.45,
+  },
+  disabledMenuItem: {
+    opacity: 0.55,
   },
 });
