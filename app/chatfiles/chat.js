@@ -784,6 +784,8 @@ export default function Chat() {
   const typingTimeoutRef = useRef(null);
   const sendTextLockRef = useRef(false);
   const fileSendLockRef = useRef(false);
+  const fileBatchLockRef = useRef(false);
+  const cancelFileBatchRef = useRef(false);
   const fileUploadCancelRef = useRef(null);
   const retryingMessageIdsRef = useRef(new Set());
   const pendingMessagesRef = useRef([]);
@@ -805,9 +807,9 @@ export default function Chat() {
   const [receiverTyping, setReceiverTyping] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
   const [socketError, setSocketError] = useState("");
+  const presenceEventVersionRef = useRef(0);
   const [uploading, setUploading] = useState(false);
-  const [previewFile, setPreviewFile] = useState(null);
-  const [previewMeta, setPreviewMeta] = useState(null);
+  const [previewFiles, setPreviewFiles] = useState([]);
   const [imageModal, setImageModal] = useState({ visible: false, uri: null });
   const [deleteModal, setDeleteModal] = useState({
     visible: false,
@@ -827,6 +829,22 @@ export default function Chat() {
   const activeRecipientExists = recipientStatusReady ? recipientExists : null;
   const activeServerRecipientId = recipientStatusReady ? serverRecipientId : null;
   const chatSendRecipientId = activeServerRecipientId || chatRecipientId;
+  const lastSeenLabel = formatLastSeen(receiverLastSeen, now);
+  const chatStatus =
+    !chatRecipientId ||
+    (recipientStatusReady && activeRecipientExists === false)
+      ? "Recipient unavailable"
+      : !recipientStatusReady || !presenceLoaded
+        ? "Checking status..."
+        : receiverTyping
+          ? "Typing..."
+          : receiverOnline
+            ? "Online"
+            : activeRecipientExists !== true
+              ? "Status unavailable"
+              : lastSeenLabel === "Offline"
+                ? "Offline"
+                : `Last seen ${lastSeenLabel}`;
 
   const markPendingMessageFailed = useCallback(async (localId) => {
     const timeout = messageSendTimeoutsRef.current.get(localId);
@@ -985,17 +1003,26 @@ export default function Chat() {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images", "videos"],
+        allowsMultipleSelection: true,
+        selectionLimit: 0,
         quality: 0.7,
       });
       if (!result.canceled && result.assets?.length > 0) {
-        const asset = result.assets[0];
-        const name = asset.fileName || asset.uri.split("/").pop() || "file";
-        const uri = await getLocalPath(asset.uri, name);
-        const type =
-          asset.mimeType ||
-          (asset.type === "video" ? "video/mp4" : "image/jpeg");
-        setPreviewFile(uri);
-        setPreviewMeta({ name, type, size: asset.fileSize, file: asset.file });
+        const selectedFiles = await Promise.all(
+          result.assets.map(async (asset) => {
+            const name = asset.fileName || asset.uri.split("/").pop() || "file";
+            const uri = await getLocalPath(asset.uri, name);
+            const type =
+              asset.mimeType ||
+              (asset.type === "video" ? "video/mp4" : "image/jpeg");
+            return {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              uri,
+              meta: { name, type, size: asset.fileSize, file: asset.file },
+            };
+          }),
+        );
+        setPreviewFiles((current) => [...current, ...selectedFiles]);
       }
     } catch (err) {
       console.error("pickImage error:", err);
@@ -1008,14 +1035,23 @@ export default function Chat() {
       const result = await DocumentPicker.getDocumentAsync({
         type: "*/*",
         copyToCacheDirectory: true,
+        multiple: true,
       });
-      const file = result.assets?.[0] || result;
-      if (file && file.uri && file.type !== "cancel") {
-        const name = file.name || file.uri.split("/").pop() || "file";
-        const uri = await getLocalPath(file.uri, name);
-        const type = file.mimeType || guessMimeTypeFromName(name);
-        setPreviewFile(uri);
-        setPreviewMeta({ name, type, size: file.size, file: file.file });
+      if (!result.canceled) {
+        const files = result.assets || (result.uri ? [result] : []);
+        const selectedFiles = await Promise.all(
+          files.map(async (file) => {
+            const name = file.name || file.uri.split("/").pop() || "file";
+            const uri = await getLocalPath(file.uri, name);
+            const type = file.mimeType || guessMimeTypeFromName(name);
+            return {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              uri,
+              meta: { name, type, size: file.size, file: file.file },
+            };
+          }),
+        );
+        setPreviewFiles((current) => [...current, ...selectedFiles]);
       }
     } catch (err) {
       console.error("pickDocument error:", err);
@@ -1023,16 +1059,16 @@ export default function Chat() {
     }
   };
 
-  const sendFile = useCallback(async (fileUri, meta = {}, existingMessage = null) => {
+  const sendFile = useCallback(async (fileUri, meta = {}, existingMessage = null, preservePreview = false) => {
     const uploadRecipientId = activeServerRecipientId || chatRecipientId;
     if (activeRecipientExists !== true || !uploadRecipientId) {
       Alert.alert(
         "Recipient unavailable",
         "This chat recipient could not be found. Return to the chat list and try again.",
       );
-      return;
+      return false;
     }
-    if (fileSendLockRef.current) return;
+    if (fileSendLockRef.current) return false;
     fileSendLockRef.current = true;
 
     let token;
@@ -1042,7 +1078,7 @@ export default function Chat() {
       fileSendLockRef.current = false;
       console.error("Could not read auth session:", storageError);
       Alert.alert("Sign in required", "Please sign in before sending files.");
-      return;
+      return false;
     }
 
     if (!token) {
@@ -1052,7 +1088,7 @@ export default function Chat() {
         "Your session is missing or expired. Please sign in before sending files.",
         [{ text: "Sign in", onPress: () => router.replace("/") }],
       );
-      return;
+      return false;
     }
 
     // Create or reuse a pending message for retry support
@@ -1092,7 +1128,7 @@ export default function Chat() {
           "This file could not be stored on your device. Please try again.",
         );
         fileSendLockRef.current = false;
-        return;
+        return false;
       }
     } else {
       // Mark as sending on retry
@@ -1202,8 +1238,8 @@ export default function Chat() {
       } catch (error) {
         console.error("Could not update pending messages:", error);
       }
-      setPreviewFile(null);
-      setPreviewMeta(null);
+      if (!preservePreview) setPreviewFiles([]);
+      return true;
     } catch (err) {
       console.error("sendFile error:", err);
       const wasCancelled = err?.code === "UPLOAD_ABORTED";
@@ -1245,6 +1281,7 @@ export default function Chat() {
       } else {
         Alert.alert("Upload failed", serverMessage);
       }
+      return false;
     } finally {
       fileUploadCancelRef.current = null;
       fileSendLockRef.current = false;
@@ -1260,6 +1297,30 @@ export default function Chat() {
     markPendingMessageFailed,
     removePendingMessage,
   ]);
+
+  const sendSelectedFiles = async () => {
+    if (fileBatchLockRef.current || !previewFiles.length) return;
+    fileBatchLockRef.current = true;
+    cancelFileBatchRef.current = false;
+    try {
+      for (const selectedFile of previewFiles) {
+        if (cancelFileBatchRef.current) break;
+        const sent = await sendFile(
+          selectedFile.uri,
+          selectedFile.meta,
+          null,
+          true,
+        );
+        if (!sent) break;
+        setPreviewFiles((current) =>
+          current.filter((file) => file.id !== selectedFile.id),
+        );
+      }
+    } finally {
+      fileBatchLockRef.current = false;
+      cancelFileBatchRef.current = false;
+    }
+  };
 
   const retryMessage = useCallback(async (message) => {
     if (message?.localStatus !== "failed" || !message.localId) return;
@@ -1365,6 +1426,7 @@ export default function Chat() {
   useEffect(() => {
     let active = true;
     if (!chatRecipientId) return undefined;
+    const requestPresenceVersion = presenceEventVersionRef.current;
 
     fetch(`${API_URL}/user-info/${encodeURIComponent(chatRecipientId)}`)
       .then((response) => {
@@ -1380,14 +1442,20 @@ export default function Chat() {
         setPresenceLoaded(true);
         setRecipientStatusKey(chatRecipientId);
         if (!data.success || !data.user) {
-          setRecipientExists(false);
-          setChatLoadError("This chat recipient could not be found.");
+          setServerRecipientId(null);
+          if (requestPresenceVersion === presenceEventVersionRef.current) {
+            setRecipientExists(false);
+            setReceiverOnline(false);
+            setReceiverLastSeen(null);
+            setChatLoadError("This chat recipient could not be found.");
+          }
           return;
         }
         setRecipientExists(true);
         setServerRecipientId(
           data.user.PhoneNumber || data.user.phoneNumber || chatRecipientId,
         );
+        if (requestPresenceVersion !== presenceEventVersionRef.current) return;
         setReceiverOnline(Boolean(data.user.online));
         setReceiverLastSeen(data.user.lastSeen || null);
       })
@@ -1395,10 +1463,16 @@ export default function Chat() {
         if (active) {
           console.warn("Could not load user presence:", error.message);
           setPresenceLoaded(true);
-          if (error.status === 404) {
-            setRecipientStatusKey(chatRecipientId);
-            setRecipientExists(false);
-            setChatLoadError("This chat recipient could not be found.");
+          setRecipientStatusKey(chatRecipientId);
+          setServerRecipientId(null);
+          if (requestPresenceVersion === presenceEventVersionRef.current) {
+            setRecipientExists(null);
+            setReceiverOnline(false);
+            setReceiverLastSeen(null);
+            if (error.status === 404) {
+              setRecipientExists(false);
+              setChatLoadError("This chat recipient could not be found.");
+            }
           }
         }
       });
@@ -1484,6 +1558,9 @@ export default function Chat() {
 
     const updatePresence = ({ phoneNumber, online, lastSeen }) => {
       if (String(phoneNumber) !== String(chatRecipientId)) return;
+      presenceEventVersionRef.current += 1;
+      setRecipientExists(true);
+      setRecipientStatusKey(chatRecipientId);
       setReceiverOnline(Boolean(online));
       setReceiverLastSeen(lastSeen || null);
       setPresenceLoaded(true);
@@ -1492,13 +1569,20 @@ export default function Chat() {
     newSocket.on("presenceUpdate", updatePresence);
     newSocket.on("userOnline", (phoneNumber) => {
       if (String(phoneNumber) === String(chatRecipientId)) {
+        presenceEventVersionRef.current += 1;
+        setRecipientExists(true);
+        setRecipientStatusKey(chatRecipientId);
         setReceiverOnline(true);
         setPresenceLoaded(true);
       }
     });
     newSocket.on("userOffline", (phoneNumber) => {
       if (String(phoneNumber) === String(chatRecipientId)) {
+        presenceEventVersionRef.current += 1;
+        setRecipientExists(true);
+        setRecipientStatusKey(chatRecipientId);
         setReceiverOnline(false);
+        setReceiverLastSeen(new Date().toISOString());
         setPresenceLoaded(true);
       }
     });
@@ -2247,44 +2331,56 @@ export default function Chat() {
         </View>
       )}
 
-      {previewFile && (
+      {previewFiles.length > 0 && (
         <View style={styles.previewOverlay}>
           <View style={styles.previewHeader}>
-            <Text style={styles.previewTitle}>Send file</Text>
+            <Text style={styles.previewTitle}>
+              {previewFiles.length === 1
+                ? "Send file"
+                : `Send ${previewFiles.length} files`}
+            </Text>
             <TouchableOpacity
-              accessibilityLabel={uploading ? "Cancel file upload" : "Close file preview"}
+              accessibilityLabel={uploading ? "Cancel file uploads" : "Close file preview"}
               accessibilityRole="button"
               onPress={() => {
+                if (fileBatchLockRef.current) {
+                  cancelFileBatchRef.current = true;
+                }
                 if (uploading) {
                   fileUploadCancelRef.current?.abort();
                 }
-                setPreviewFile(null);
-                setPreviewMeta(null);
+                setPreviewFiles([]);
               }}
               style={styles.previewClose}
             >
               <X color={ChatTokens.text} size={21} strokeWidth={2} />
             </TouchableOpacity>
           </View>
-          {previewMeta?.type?.startsWith("image/") ? (
+          {previewFiles[0].meta?.type?.startsWith("image/") ? (
             <Image
-              source={{ uri: previewFile }}
+              source={{ uri: previewFiles[0].uri }}
               style={styles.previewImage}
               resizeMode="cover"
             />
-          ) : previewMeta?.type?.startsWith("video/") ? (
+          ) : previewFiles[0].meta?.type?.startsWith("video/") ? (
             <VideoAttachmentPlayer
-              uri={previewFile}
+              uri={previewFiles[0].uri}
               style={styles.previewVideo}
             />
-          ) : previewMeta?.type?.startsWith("audio/") ? (
-            <AudioAttachmentPlayer uri={previewFile} />
+          ) : previewFiles[0].meta?.type?.startsWith("audio/") ? (
+            <AudioAttachmentPlayer uri={previewFiles[0].uri} />
           ) : (
             <View style={styles.previewFileRow}>
               <FileText color={ChatTokens.primary} size={48} strokeWidth={1.8} />
-              <Text style={styles.previewFileText}>{previewMeta?.name}</Text>
+              <Text style={styles.previewFileText}>{previewFiles[0].meta?.name}</Text>
             </View>
           )}
+          {previewFiles.length > 1 ? (
+            <Text numberOfLines={3} style={styles.previewFileText}>
+              + {previewFiles.length - 1} more:{" "}
+              {previewFiles.slice(1).map((file) => file.meta?.name).join(", ")}
+            </Text>
+          ) : null}
           {uploading ? (
             <ActivityIndicator
               size="large"
@@ -2294,15 +2390,17 @@ export default function Chat() {
           ) : (
             <View style={styles.previewButtons}>
               <TouchableOpacity
-                onPress={() => sendFile(previewFile, previewMeta)}
+                onPress={sendSelectedFiles}
                 style={styles.sendBtn}
               >
-                <Text style={styles.sendTxt}>Send file</Text>
+                <Text style={styles.sendTxt}>
+                  Send {previewFiles.length}{" "}
+                  {previewFiles.length === 1 ? "file" : "files"}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
-                  setPreviewFile(null);
-                  setPreviewMeta(null);
+                  setPreviewFiles([]);
                 }}
                 style={styles.cancelBtn}
               >
@@ -2335,15 +2433,7 @@ export default function Chat() {
           profilePic={profilePic}
           receiverName={receiverName}
           status={
-            !chatRecipientId || activeRecipientExists !== true
-              ? "Recipient unavailable"
-              : receiverTyping
-                ? "Typing..."
-                : receiverOnline
-                  ? "Online"
-                  : presenceLoaded
-                    ? `Last seen ${formatLastSeen(receiverLastSeen, now)}`
-                    : "Checking status..."
+            chatStatus
           }
         />
 

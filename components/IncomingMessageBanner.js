@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiRequest, subscribeToAuthState } from "../services/api";
 import { getActiveNotificationChat } from "../services/notifications";
+import { isChatMutedOnDevice } from "../services/chatListPreferences";
 import { emit, onMessage } from "../services/socket";
 import { refreshUnreadChats } from "../services/chatUnread";
 
@@ -34,7 +35,7 @@ export default function IncomingMessageBanner() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const isChatRoute = pathname?.includes("/chatfiles/chat");
+  const isChatRoute = pathname?.includes("/chatfiles/chat") || pathname?.includes("/(drawer)/(tabs)/chat") || pathname?.includes("/groups/");
 
   useEffect(
     () =>
@@ -62,6 +63,8 @@ export default function IncomingMessageBanner() {
           (message.fileUrl ? "Sent you a file attachment" : "Sent you a message");
 
         void (async () => {
+          if (await isChatMutedOnDevice(from)) return;
+
           let ownPhone;
           try {
             ownPhone = readStoredPhone(

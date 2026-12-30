@@ -9,6 +9,7 @@ export default function HomeLayout() {
     >
       <Stack.Screen name="(main)" options={{ title: "Dashboard" }} />
       <Stack.Screen name="chat" options={{ headerShown: false }} />
+      <Stack.Screen name="groups" options={{ headerShown: false }} />
       <Stack.Screen name="user" options={{ title: "User" }} />
     </Stack>
   );
