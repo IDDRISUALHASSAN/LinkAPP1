@@ -1,5 +1,5 @@
 import { ArrowLeft, MoreVertical } from "lucide-react-native";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChatTokens, Fonts } from "../../constants/theme";
 import GroupAvatar from "./GroupAvatar";

@@ -1,5 +1,5 @@
 import { Check, ChevronRight } from "lucide-react-native";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { ChatTokens, Fonts } from "../../constants/theme";
 import { formatGroupRole } from "../../services/groupFormatters";
 import GroupAvatar from "./GroupAvatar";

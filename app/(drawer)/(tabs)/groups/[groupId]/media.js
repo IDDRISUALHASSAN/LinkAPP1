@@ -1,21 +1,13 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { goBackOrFallback } from "../../../../../utils/navigation";
 import { useCallback, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  Linking,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { FileText } from "lucide-react-native";
+import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";
 import { ChatTokens, Fonts } from "../../../../../constants/theme";
 import GroupScreenHeader from "../../../../../components/groups/GroupScreenHeader";
-import { loadGroupHistory } from "../../../../../services/groupSocket";
+import { disconnectGroupSocket, initGroupSocket, joinGroupSocket, loadGroupHistory } from "../../../../../services/groupSocket";
+import { getUserId } from "../../../../../services/api";
 import { formatGroupMessageTime } from "../../../../../services/groupFormatters";
+import GroupAttachmentViewer from "../../../../../components/groups/GroupAttachmentViewer";
 
 export default function GroupMediaScreen() {
   const router = useRouter();
@@ -27,6 +19,10 @@ export default function GroupMediaScreen() {
 
   const load = useCallback(async () => {
     try {
+      const userId = await getUserId();
+      if (!userId) throw new Error("Sign in again to view group media.");
+      initGroupSocket(userId);
+      await joinGroupSocket(id);
       let collected = [];
       let before = null;
       // Page back through up to 400 messages to collect shared media.
@@ -38,7 +34,7 @@ export default function GroupMediaScreen() {
         const messages = Array.isArray(response.messages)
           ? response.messages
           : [];
-        collected = [...collected, ...messages];
+        collected = [...messages, ...collected];
         if (messages.length < 100) break;
         before = messages[0]?.createdAt;
       }
@@ -50,7 +46,7 @@ export default function GroupMediaScreen() {
           ),
         )
         .filter((entry) => entry.attachment?.url);
-      setItems(media.reverse());
+      setItems(media);
       setError("");
     } catch (requestError) {
       setError(requestError.message || "Could not load shared media.");
@@ -62,10 +58,9 @@ export default function GroupMediaScreen() {
   useFocusEffect(
     useCallback(() => {
       load();
+      return () => disconnectGroupSocket();
     }, [load]),
   );
-
-  const open = (url) => Linking.openURL(url).catch(() => {});
 
   return (
     <View style={styles.container}>
@@ -91,49 +86,11 @@ export default function GroupMediaScreen() {
             </View>
           }
           contentContainerStyle={styles.list}
-          renderItem={({ entry }) => {
+          renderItem={({ item: entry }) => {
             const { message, attachment } = entry;
-            const senderName =
-              message.sender?.name || message.sender?.username || "Member";
-            const attachmentType = attachment.resourceType || message.type;
-            if (attachmentType === "image") {
-              return (
-                <Pressable
-                  onPress={() => open(attachment.url)}
-                  style={styles.tile}
-                >
-                  <Image
-                    source={{ uri: attachment.url }}
-                    style={styles.image}
-                    resizeMode="cover"
-                  />
-                  <Text style={styles.caption}>
-                    {senderName} · {formatGroupMessageTime(message.createdAt)}
-                  </Text>
-                </Pressable>
-              );
-            }
-            return (
-              <Pressable
-                onPress={() => open(attachment.url)}
-                style={styles.fileRow}
-              >
-                <FileText
-                  color={ChatTokens.primary}
-                  size={20}
-                  strokeWidth={2}
-                />
-                <View style={styles.fileCopy}>
-                  <Text style={styles.fileName} numberOfLines={1}>
-                    {attachment.name ||
-                      (attachmentType === "video" ? "Video" : "Document")}
-                  </Text>
-                  <Text style={styles.fileMeta}>
-                    {senderName} · {formatGroupMessageTime(message.createdAt)}
-                  </Text>
-                </View>
-              </Pressable>
-            );
+            const senderName = message.sender?.name || message.sender?.username || "Member";
+            const previewMessage = { ...message, attachments: [attachment] };
+            return <View style={styles.mediaItem}><GroupAttachmentViewer message={previewMessage} /><Text style={styles.caption}>{senderName} · {formatGroupMessageTime(message.createdAt)}</Text></View>;
           }}
         />
       )}
@@ -157,6 +114,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: "center",
   },
+  mediaItem: { borderBottomColor: ChatTokens.border, borderBottomWidth: StyleSheet.hairlineWidth, padding: 8 },
   tile: { padding: 8 },
   image: { borderRadius: 12, height: 180, width: "100%" },
   caption: {

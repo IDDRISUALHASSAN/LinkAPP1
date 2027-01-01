@@ -1,6 +1,12 @@
 import * as ContactsAPI from "expo-contacts/legacy";
 import { getLocales } from "expo-localization";
-import { apiRequest, API_URL, getAuthToken } from "./api";
+import {
+  apiRequest,
+  API_URL,
+  getAuthToken,
+  uploadWithProgress,
+} from "./api";
+import { Platform } from "react-native";
 import { normalizePhoneNumber } from "./phoneUtils";
 
 const encodeId = (value) => encodeURIComponent(String(value));
@@ -44,7 +50,7 @@ export function getGroupMembers(groupId) {
 export function addGroupMembers(groupId, memberIds) {
   return apiRequest(groupPath(groupId, "/members"), {
     method: "POST",
-    body: JSON.stringify({ memberIds }),
+    body: JSON.stringify({ memberIds: Array.from(new Set((Array.isArray(memberIds) ? memberIds : []).map(String))) }),
   });
 }
 
@@ -169,40 +175,117 @@ export function updateGroupMembershipNotifications(groupId, payload) {
   });
 }
 
-export async function uploadGroupAttachment(groupId, file) {
-  const token = (await getAuthToken()) || "";
+const getUploadError = (response, data) => {
+  const error = new Error(
+    data?.message ||
+      (response.status === 413
+        ? "The selected file is too large."
+        : response.status === 415
+          ? "This file type is not supported."
+          : "Upload failed."),
+  );
+  error.status = response.status;
+  error.code = data?.code;
+  error.data = data;
+  return error;
+};
+
+async function buildGroupFormData(file) {
   const form = new FormData();
-  form.append("file", file);
-  const response = await fetch(`${API_URL}${groupPath(groupId, "/attachments")}`, {
-    method: "POST",
-    headers: { Authorization: token ? `Bearer ${token}` : "" },
-    body: form,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data.message || "Upload failed.");
-    error.status = response.status;
-    error.code = data.code;
-    throw error;
+  let bodyFile = file;
+  if (Platform.OS === "web") {
+    if (bodyFile?.file instanceof Blob) bodyFile = bodyFile.file;
+    if (!(bodyFile instanceof Blob)) {
+      const response = await fetch(file.uri);
+      if (!response.ok) throw new Error("Could not read the selected file.");
+      bodyFile = await response.blob();
+    }
+    if (!bodyFile.name || bodyFile.name !== file.name) {
+      bodyFile = new File([bodyFile], file.name || "file", {
+        type: file.type || bodyFile.type || "application/octet-stream",
+      });
+    }
+    form.append("file", bodyFile, file.name || "file");
+  } else {
+    form.append("file", {
+      uri: file.uri,
+      name: file.name || "file",
+      type: file.type || "application/octet-stream",
+    });
   }
-  return data;
+  return form;
+}
+
+export async function uploadGroupAttachment(
+  groupId,
+  file,
+  onProgress,
+  cancelRef,
+) {
+  const form = await buildGroupFormData(file);
+  if (Platform.OS !== "web") {
+    const result = await uploadWithProgress(
+      form,
+      onProgress,
+      cancelRef,
+      groupPath(groupId, "/attachments"),
+    );
+    return result.data;
+  }
+
+  const token = await getAuthToken();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
+  if (cancelRef) cancelRef.current = controller;
+  try {
+    const response = await fetch(`${API_URL}${groupPath(groupId, "/attachments")}`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw getUploadError(response, data);
+    onProgress?.(100);
+    return data;
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      const aborted = new Error("Upload was aborted");
+      aborted.code = "UPLOAD_ABORTED";
+      throw aborted;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    if (cancelRef?.current === controller) cancelRef.current = null;
+  }
 }
 
 export async function uploadGroupPicture(groupId, file) {
-  const token = (await getAuthToken()) || "";
-  const form = new FormData();
-  form.append("file", file);
+  const form = await buildGroupFormData(file);
+  if (Platform.OS !== "web") {
+    const result = await uploadWithProgress(form, undefined, undefined, groupPath(groupId, "/picture"));
+    return result.data;
+  }
+  const token = await getAuthToken();
   const response = await fetch(`${API_URL}${groupPath(groupId, "/picture")}`, {
     method: "POST",
-    headers: { Authorization: token ? `Bearer ${token}` : "" },
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: form,
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data.message || "Upload failed.");
-    error.status = response.status;
-    error.code = data.code;
-    throw error;
-  }
+  if (!response.ok) throw getUploadError(response, data);
   return data;
+}
+
+export function getGroupAttachmentDownloadUrl(groupId, messageId, attachmentIndex = 0) {
+  return apiRequest(
+    `${groupPath(groupId, `/messages/${encodeId(messageId)}/attachments/${attachmentIndex}/download`)}`,
+  );
+}
+
+export function getGroupAttachmentPreviewUrl(groupId, messageId, attachmentIndex = 0) {
+  return apiRequest(
+    `${groupPath(groupId, `/messages/${encodeId(messageId)}/attachments/${attachmentIndex}/preview`)}`,
+  );
 }

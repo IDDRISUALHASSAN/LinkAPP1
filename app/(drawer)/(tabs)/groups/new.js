@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { goBackOrFallback } from "../../../../utils/navigation";
 import { useCallback, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChatTokens, Fonts } from "../../../../constants/theme";
 import GroupAvatar from "../../../../components/groups/GroupAvatar";

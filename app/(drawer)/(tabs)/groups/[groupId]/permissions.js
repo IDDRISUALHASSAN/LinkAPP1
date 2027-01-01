@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { goBackOrFallback } from "../../../../../utils/navigation";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { ChatTokens, Fonts } from "../../../../../constants/theme";
 import GroupChoiceRow from "../../../../../components/groups/GroupChoiceRow";
 import GroupScreenHeader from "../../../../../components/groups/GroupScreenHeader";
@@ -14,9 +14,10 @@ const choices = {
   sendMessages: [{ value: "everyone", label: "Everyone" }, { value: "admins", label: "Only administrators" }],
   addMembers: [{ value: "everyone", label: "Everyone" }, { value: "admins", label: "Only administrators" }],
   approveNewMembers: [{ value: false, label: "Disabled" }, { value: true, label: "Enabled" }],
+  invitationsEnabled: [{ value: false, label: "Disabled" }, { value: true, label: "Enabled" }],
 };
 
-const labels = { editInfo: "Who can edit group information", sendMessages: "Who can send messages", addMembers: "Who can add members", approveNewMembers: "Approve new members" };
+const labels = { editInfo: "Who can edit group information", sendMessages: "Who can send messages", addMembers: "Who can add members", approveNewMembers: "Approve new members", invitationsEnabled: "Invitation links" };
 
 export default function GroupPermissionsScreen() {
   const router = useRouter();
